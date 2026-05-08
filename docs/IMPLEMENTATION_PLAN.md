@@ -1,8 +1,8 @@
 # Implementation Plan
 
-> **Status:** In Progress — Phase 7.4 underway; worker infrastructure is complete, scheduled job business logic is still pending  
+> **Status:** In progress — core commerce work through Phase 7.3 is complete, and Phase 7.4 is focused on finishing worker-side business logic  
 > **Start Date:** January 22, 2026  
-> **Estimated Duration:** 12-16 weeks (part-time)
+> **Estimated Duration:** 30-33 weeks (part-time, extended after the May 2026 roadmap reprioritization)
 
 This document outlines the phased implementation plan for the EcomSaaS platform, breaking down the work into manageable milestones with clear deliverables.
 
@@ -899,211 +899,330 @@ Worker (scheduler) → Redis/BullMQ → Worker (consumer)
 
 ---
 
-## Phase 8: Blockchain Integration (Week 18-20)
+## Roadmap Reprioritization (May 2026)
 
-### 8.1 Smart Contract Development
+The active roadmap after Phase 7 prioritizes product depth, AI-assisted vendor workflows,
+analytics, operational correctness, and observability. Blockchain remains in the repository
+as an exploratory track, but it is no longer on the critical path for the next delivery window.
 
-**Goal:** Solidity contracts for fundraising and rewards
+### Epic Definition Standard
 
-**Deliverables:**
+Every new epic in Phases 8-11 must include the following before implementation begins:
 
-- [ ] Create `blockchain/contracts/`
-- [ ] Fundraising contract (ERC20 token issuance)
-- [ ] Rewards contract (token distribution)
-- [ ] Unit tests (Hardhat)
-- [ ] Deploy to Polygon testnet (Mumbai)
-- [ ] Contract verification
+- **Problem:** What user or operator pain this solves
+- **Primary User:** Vendor, customer, platform operator, or internal developer
+- **Outcome:** A measurable or directly demoable result
+- **Scope Included:** Explicit list of behaviors or screens in scope
+- **Scope Excluded:** Non-goals to keep the slice bounded
+- **Technical Approach:** Key services, packages, and data flow involved
+- **Telemetry:** Logs, traces, metrics, and audit data required to operate it
+- **Tests Required:** Unit, integration, e2e, and any evaluation coverage needed
+- **Demo Scenario:** One short path that proves the epic is working end-to-end
 
-### 8.2 Web3 Integration (Frontend)
+### Definition of Done for Product Epics
 
-**Goal:** Connect wallets and interact with contracts
+An epic is complete only when all of the following are true:
 
-**Deliverables:**
-
-- [ ] Wallet connection (MetaMask, WalletConnect)
-- [ ] wagmi/viem setup
-- [ ] Network switching (Polygon mainnet/testnet)
-- [ ] Contract interaction hooks
-- [ ] Transaction status handling
-- [ ] UI components for Web3 features
-
-### 8.3 Crypto Payment Feature
-
-**Goal:** Accept crypto payments for products
-
-**Deliverables:**
-
-- [ ] Crypto payment option in checkout
-- [ ] Price conversion (USD to crypto)
-- [ ] Payment confirmation (on-chain)
-- [ ] Webhook/listener for payment events
-- [ ] Reconciliation with orders
-- [ ] Vendor payout in crypto
-
-### 8.4 Fundraising Feature
-
-**Goal:** Vendors can raise funds via token issuance
-
-**Deliverables:**
-
-- [ ] Token creation UI (vendor app)
-- [ ] Token sale parameters setup
-- [ ] Investment flow (marketplace)
-- [ ] Token distribution
-- [ ] Investor dashboard
-- [ ] Legal disclaimer (important!)
-
-### 8.5 Rewards System
-
-**Goal:** Token-based loyalty program
-
-**Deliverables:**
-
-- [ ] Reward token distribution on purchases
-- [ ] Token balance display
-- [ ] Redeem tokens for discounts
-- [ ] Token transfer between users
-- [ ] Vendor acceptance configuration
-
-**Completion Criteria:**
-
-- Smart contracts deployed and verified
-- Wallet connection working
-- Crypto payments functional
-- Fundraising flows complete
-- Rewards system operational
-- All on testnet first, mainnet later
+- [ ] Acceptance criteria pass in a local or preview environment
+- [ ] Relevant docs are updated
+- [ ] Telemetry for the new flow exists and has been manually inspected
+- [ ] Failure states are visible to the user or operator
+- [ ] At least one end-to-end demo scenario is reproducible
+- [ ] Required tests for the slice are added or updated
 
 ---
 
-## Phase 9: MCP Server (Week 21)
+## Phase 8: AI Vendor Copilot (Week 18-21)
 
-### 9.1 MCP Server Setup
+**Goal:** Add a vendor-facing AI assistant that can safely read store context, draft content,
+and perform approved actions through explicit tool invocation.
 
-**Goal:** AI chat backend for vendor assistance
+### 8.1 Copilot Foundations
+
+**Epic Definition:**
+
+- **Problem:** Vendors have to manually navigate multiple screens to find store context and perform repetitive configuration work.
+- **Primary User:** Vendor
+- **Outcome:** Vendors can ask questions about store data and receive grounded responses using live platform context.
 
 **Deliverables:**
 
-- [ ] Create `backends/mcp/`
-- [ ] MCP protocol implementation
-- [ ] Connect to API (internal HTTP client)
-- [ ] Authentication/authorization
-- [ ] Rate limiting
+- [ ] Create `backends/mcp/` for vendor-assistant orchestration
+- [ ] Implement MCP protocol surface and internal API client wiring
+- [ ] Add authentication, vendor scoping, and rate limiting for assistant sessions
+- [ ] Persist chat sessions and message history
+- [ ] Define audit log structure for prompts, tool calls, outcomes, and failures
 
-### 9.2 Tools/Functions Implementation
+**Scope Excluded:**
 
-**Goal:** Define available tools for AI
+- Autonomous background mutations without user approval
+- Customer-facing assistant experiences
+
+### 8.2 Read-Only Tools
+
+**Goal:** Ground the assistant in actual platform state before enabling writes.
 
 **Deliverables:**
 
 - [ ] `getStoreInfo` tool
 - [ ] `listProducts` tool
-- [ ] `createProduct` tool
-- [ ] `updateStoreSettings` tool
 - [ ] `getOrderStats` tool
-- [ ] JSON schema for all tools
+- [ ] `getLowStockSummary` tool
+- [ ] Structured JSON schemas and validation for all read tools
+- [ ] Tool error surfaces for permission failures and unavailable data
 
-### 9.3 Chat UI Integration
+### 8.3 Assisted Content and Catalog Actions
 
-**Goal:** Chat interface in vendor app
+**Goal:** Let vendors use AI for useful work, but only through explicit review and confirmation.
 
 **Deliverables:**
 
-- [ ] Chat widget component
-- [ ] Message history
-- [ ] Streaming responses
-- [ ] Tool execution visualization
-- [ ] Feedback mechanism
+- [ ] Draft product creation from natural-language prompt
+- [ ] Product description and SEO copy generation
+- [ ] Shipping, return-policy, and FAQ drafting
+- [ ] `createProduct` and `updateStoreSettings` tools with preview-before-apply flow
+- [ ] Mutation confirmation UX in vendor app
+- [ ] Audit trail of approved and rejected mutations
+
+### 8.4 Chat UX, Evaluation, and Guardrails
+
+**Goal:** Make the assistant trustworthy rather than merely impressive.
+
+**Deliverables:**
+
+- [ ] Vendor chat panel with tool execution timeline
+- [ ] Response streaming and cancel/retry controls
+- [ ] Evaluation suite with at least 10 representative prompts and expected outcomes
+- [ ] Prompt injection and unsafe-action guardrails for tool-enabled flows
+- [ ] Fallback responses for tool failures and out-of-scope requests
 
 **Completion Criteria:**
 
-- Vendors can interact with AI
-- AI can perform store management tasks
-- Chat history persisted
-- Good UX for tool execution
+- Vendors can ask store-specific questions and receive grounded responses
+- Vendors can generate product drafts and approve changes before mutation
+- Every tool invocation is auditable
+- At least one end-to-end copilot flow has e2e coverage
+- Evaluation prompts are repeatable and documented
 
 ---
 
-## Phase 10: Polish & Production Readiness (Week 22-24)
+## Phase 9: Storefront Builder, Publishing, and Discovery (Week 22-25)
 
-### 10.1 Security Hardening
+**Goal:** Move the storefront experience beyond CRUD by adding customization, preview, publishing,
+and discoverability features.
 
-**Goal:** Production-grade security
+### 9.1 Branding and Theme Management
 
-**Deliverables:**
+**Epic Definition:**
 
-- [ ] Rate limiting (API)
-- [ ] Input sanitization review
-- [ ] SQL injection audit
-- [ ] XSS protection audit
-- [ ] CSRF protection
-- [ ] Security headers (CSP, HSTS)
-- [ ] Dependency vulnerability scan
-- [ ] Penetration testing (basic)
-
-### 10.2 Performance Optimization
-
-**Goal:** Optimize for speed and scale
+- **Problem:** Current store settings are mostly operational and do not let vendors shape a differentiated storefront.
+- **Primary User:** Vendor
+- **Outcome:** Vendors can control the visual identity of their store without code.
 
 **Deliverables:**
 
-- [ ] Database query optimization
-- [ ] N+1 query fixes
-- [ ] Redis caching implementation
-- [ ] CDN setup for static assets
-- [ ] Image optimization
-- [ ] Code splitting (frontend)
-- [ ] Lazy loading
-- [ ] Lighthouse audit (score > 90)
+- [ ] Branding settings for logo, cover image, colors, and typography presets
+- [ ] Media upload flow for storefront brand assets
+- [ ] Theme token persistence in store settings
+- [ ] Preview rendering in vendor app before publish
 
-### 10.3 Monitoring & Observability
+### 9.2 Homepage Composition and Publish Workflow
 
-**Goal:** Production monitoring setup
+**Goal:** Give vendors control over what appears on the storefront home page and when it goes live.
 
 **Deliverables:**
 
-- [ ] **OpenTelemetry Tracer Adapter** for `@ecomsaas/infrastructure` (distributed tracing, spans, metrics)
-- [ ] Application logs aggregation
-- [ ] Error tracking (Sentry)
-- [ ] Performance monitoring (APM)
-- [ ] Uptime monitoring
-- [ ] Alert configuration
-- [ ] Dashboard creation
-- [ ] Analytics integration
+- [ ] Configurable homepage sections (hero, featured products, categories, announcement banner)
+- [ ] Draft vs published storefront state
+- [ ] Preview URL or draft mode for unpublished changes
+- [ ] Publish action with change summary
+- [ ] Basic revert/rollback of latest published configuration
 
-### 10.4 Documentation
+### 9.3 SEO, Routing, and Performance
 
-**Goal:** Complete documentation
+**Goal:** Improve store discoverability and make the storefront feel platform-grade.
 
 **Deliverables:**
 
-- [ ] API documentation (OpenAPI)
-- [ ] User guides (vendor and customer)
-- [ ] Deployment runbook
-- [ ] Troubleshooting guide
-- [ ] Architecture diagrams
-- [ ] Video demos/tutorials
+- [ ] Per-store and per-product SEO metadata fields
+- [ ] Sitemap, canonical URL, and Open Graph support for store pages
+- [ ] Subdomain routing implementation for vendor stores
+- [ ] Image optimization pass for storefront media-heavy pages
+- [ ] Baseline Lighthouse review and documented follow-up items
 
-### 10.5 Testing
+### 9.4 Discovery Enhancements
 
-**Goal:** Comprehensive test coverage
+**Goal:** Make the marketplace more useful as a browsing surface.
 
 **Deliverables:**
 
-- [ ] Unit test coverage > 80%
-- [ ] Integration test suite
-- [ ] E2E tests for critical flows
-- [ ] Load testing
-- [ ] Cross-browser testing
-- [ ] Mobile testing
+- [ ] Featured collection and merchandising slots on marketplace home
+- [ ] Related products on product detail pages
+- [ ] Store-level featured categories or collections
+- [ ] Search relevance tuning backlog based on real browsing behavior
 
 **Completion Criteria:**
 
-- All production checks passing
-- Performance targets met
-- Monitoring operational
-- Documentation complete
-- Ready for public launch
+- Vendor can edit storefront branding and preview changes safely
+- Vendor can publish a draft storefront state
+- Storefront pages expose meaningful SEO metadata
+- Subdomain routing works for at least one local and one deployed scenario
+- Marketplace discovery experience shows at least one new merchandising capability
+
+---
+
+## Phase 10: Analytics, Realtime Operations, and Automation (Week 26-29)
+
+**Goal:** Turn the platform into an operational product with live data, actionable insights,
+and completed background automation.
+
+### 10.1 Vendor Analytics Dashboard
+
+**Epic Definition:**
+
+- **Problem:** Current vendor dashboard is mostly placeholder data and does not help operators make decisions.
+- **Primary User:** Vendor
+- **Outcome:** Vendors can see store health, sales performance, and operational issues from one screen.
+
+**Deliverables:**
+
+- [ ] Real metrics for orders, revenue, average order value, top products, and low-stock risk
+- [ ] Date-range filters and previous-period comparison
+- [ ] Dashboard cards plus at least two chart views
+- [ ] Drill-down links from dashboard widgets into orders/products screens
+
+### 10.2 Insight Layer
+
+**Goal:** Add human-readable summaries and recommendations grounded in actual store metrics.
+
+**Deliverables:**
+
+- [ ] AI-generated business summary for selected date range
+- [ ] Recommendation cards tied to concrete follow-up actions
+- [ ] Clear separation between measured facts and AI interpretation
+- [ ] Insight logging for prompt, inputs, and generated outputs
+
+### 10.3 Realtime Experience
+
+**Goal:** Reduce manual refresh for high-value vendor and customer workflows.
+
+**Deliverables:**
+
+- [ ] Supabase Realtime for customer order status updates
+- [ ] Live vendor order feed or status refresh without page reload
+- [ ] Inventory synchronization for vendor product views
+- [ ] In-app notifications or badges for new orders and fulfillment changes
+
+### 10.4 Worker Completion and Notification Preferences
+
+**Goal:** Complete the currently stubbed operational automation and give users control over resulting notifications.
+
+**Deliverables:**
+
+- [ ] Implement payment reconciliation processor logic
+- [ ] Implement low-stock alert processor logic
+- [ ] Implement stale order cleanup processor logic
+- [ ] Add notification preferences for vendor operational alerts
+- [ ] Add durable cross-instance email job idempotency store
+
+**Completion Criteria:**
+
+- Vendor dashboard uses real business metrics rather than placeholders
+- At least one AI-generated insight references computed metrics and links to an action
+- Realtime order updates work in both vendor and customer flows
+- All three worker scheduled processors run real business logic
+- Operational notifications can be enabled or disabled per vendor
+
+---
+
+## Phase 11: Observability, Security, and Production Readiness (Week 30-33)
+
+**Goal:** Make critical flows observable, debuggable, and secure enough for serious preview or staging usage.
+
+### 11.1 New Relic Foundation
+
+**Epic Definition:**
+
+- **Problem:** Current diagnostics depend too much on raw logs and manual investigation.
+- **Primary User:** Platform operator / developer
+- **Outcome:** Critical requests and jobs can be traced through the system with useful context.
+
+**Deliverables:**
+
+- [ ] Standardize request and correlation IDs across API, worker, and queued jobs
+- [ ] Add New Relic APM to NestJS API
+- [ ] Add New Relic browser monitoring to both Next.js apps
+- [ ] Instrument worker lifecycle, job execution, retries, and failures
+- [ ] Document local/dev-safe configuration for observability tooling
+
+### 11.2 Operational Dashboards and Alerts
+
+**Goal:** Turn telemetry into usable operator workflows.
+
+**Deliverables:**
+
+- [ ] Dashboard for API latency, error rate, and throughput
+- [ ] Dashboard for checkout, order creation, webhook handling, and email delivery
+- [ ] Dashboard for queue depth, worker failures, and retry volume
+- [ ] Alerts for checkout degradation, payment webhook failures, and worker processor failure spikes
+- [ ] Runbook links from dashboards or docs to likely remediation steps
+
+### 11.3 Security and Hardening
+
+**Goal:** Address the highest-value production hardening items.
+
+**Deliverables:**
+
+- [ ] Rate limiting review for public and sensitive API endpoints
+- [ ] CSP and security-header pass for frontends and API
+- [ ] Input sanitization review for AI-assisted and user-generated content paths
+- [ ] Dependency vulnerability scan integrated into the release checklist
+- [ ] Basic abuse review for tool-enabled AI actions
+
+### 11.4 Testing and Documentation Completion
+
+**Goal:** Make the roadmap deliverables reproducible and explainable.
+
+**Deliverables:**
+
+- [ ] E2E coverage for checkout, order management, storefront publish, and one copilot flow
+- [ ] Load-test plan for checkout and order list endpoints
+- [ ] Troubleshooting guide for API, worker, and realtime flows
+- [ ] Deployment and observability runbook
+- [ ] Demo script and sample data set for key product flows
+
+**Completion Criteria:**
+
+- A single checkout can be traced across frontend, API, webhook, queue, and worker surfaces
+- Critical alerts are configured and test-triggered at least once
+- Security review items for the active scope are documented and closed or explicitly deferred
+- Core flows have reproducible test instructions and at least one e2e path each
+- The project is demo-ready with operator-facing dashboards and runbooks
+
+---
+
+## Parked Backlog: Blockchain and Experimental Web3 Features
+
+Blockchain remains part of the long-term exploration space, but it is intentionally parked until
+the AI, storefront, analytics, operational, and observability roadmap is complete.
+
+### Parked Items
+
+- [ ] Smart contract development for fundraising and rewards
+- [ ] Wallet connection and contract interaction UI
+- [ ] Crypto checkout path
+- [ ] Token issuance and investor flow
+- [ ] Token-based rewards and redemption system
+
+### Re-entry Criteria
+
+Do not pull blockchain work back into the active roadmap until all of the following are true:
+
+- [ ] Phase 0.5 CI/CD and preview environment baseline is complete
+- [ ] Phase 7.4 worker processors are complete
+- [ ] Phases 8-11 each have at least one demoable outcome shipped
+- [ ] Observability for payments, queueing, and AI-assisted mutations is in place
+- [ ] A concrete product reason exists for adding web3 complexity
 
 ---
 
@@ -1126,6 +1245,7 @@ Each phase should meet:
 - [ ] Platform stable (uptime > 99%)
 - [ ] Performance targets met
 - [ ] Security audit passed
+- [ ] Critical AI-assisted and operational flows are observable and auditable
 - [ ] Documentation complete
 - [ ] Portfolio-ready (screenshots, video)
 
@@ -1133,23 +1253,24 @@ Each phase should meet:
 
 ### Technical Risks
 
-| Risk                      | Impact | Mitigation                                |
-| ------------------------- | ------ | ----------------------------------------- |
-| Supabase limitations      | High   | Plan migration path, abstract data access |
-| Stripe Connect complexity | Medium | Start integration early, test thoroughly  |
-| Subdomain routing issues  | Medium | Use established patterns, test early      |
-| Blockchain gas fees       | Low    | Use Polygon (low fees), testnet first     |
-| Monorepo complexity       | Low    | Strong architecture, good tooling (Turbo) |
-| Performance at scale      | Medium | Implement caching early, load testing     |
+| Risk                         | Impact | Mitigation                                                 |
+| ---------------------------- | ------ | ---------------------------------------------------------- |
+| Supabase limitations         | High   | Plan migration path, abstract data access                  |
+| Stripe Connect complexity    | Medium | Start integration early, test thoroughly                   |
+| Subdomain routing issues     | Medium | Use established patterns, test early                       |
+| AI workflow correctness      | High   | Approval gates, audits, eval suite, scoped tools           |
+| Observability noise/overhead | Medium | Standardize telemetry early, limit to critical flows first |
+| Monorepo complexity          | Low    | Strong architecture, good tooling (Turbo)                  |
+| Performance at scale         | Medium | Implement caching early, load testing, profile hot paths   |
 
 ### Timeline Risks
 
-| Risk                      | Impact | Mitigation                                  |
-| ------------------------- | ------ | ------------------------------------------- |
-| Feature creep             | High   | Strict scope management, MVP first          |
-| Underestimated complexity | Medium | Buffer time, regular reassessment           |
-| Blockchain learning curve | Medium | Allow extra time, focus on simple contracts |
-| Integration challenges    | Medium | Early proof-of-concepts, incremental        |
+| Risk                         | Impact | Mitigation                                          |
+| ---------------------------- | ------ | --------------------------------------------------- |
+| Feature creep                | High   | Strict scope management, keep epics bounded         |
+| Underestimated AI complexity | Medium | Start with read-only tools, add writes after evals  |
+| Integration challenges       | Medium | Early proof-of-concepts, incremental rollout        |
+| Observability adoption drag  | Medium | Begin with New Relic core traces/dashboards, expand |
 
 ## Notes
 
@@ -1172,5 +1293,8 @@ Each phase should meet:
 8. ✅ Complete Phase 0.6 (Application Layer — use cases and repository interfaces)
 9. ✅ Complete Phase 0.7 (Infrastructure foundation/scaffold)
 10. ✅ Complete Phase 0.8 (Shared Validation Layer — Zod schemas)
-11. Begin Phase 1.1 (Database setup + repository pattern + Supabase adapter)
-12. Defer Phase 0.5 (CI/CD and infrastructure foundation) to end-of-roadmap
+11. ✅ Complete Phases 1-7.3 core product foundation
+12. Finish Phase 7.4 worker processor logic
+13. Complete the remaining Phase 0.5 CI/CD and preview-environment baseline
+14. Start Phase 8.1 Copilot Foundations and 11.1 New Relic Foundation in parallel
+15. Ship one demoable slice from each active track before expanding scope

@@ -159,28 +159,23 @@ const products = await cache.mget(['product:1', 'product:2']);
 Message queue for async processing:
 
 ```typescript
-import { createQueue } from '@ecomsaas/infrastructure/queue';
+import { BullMQQueue } from '@ecomsaas/infrastructure/queue';
 
-const queue = createQueue();
+const queue = new BullMQQueue({
+  name: 'app-jobs',
+  connection: { host: 'localhost', port: 6379 },
+});
 
-// Send message
-await queue.send({ orderId: '123', action: 'process' });
+// --- Producer (use-case layer injects JobDispatcher) ---
+const { jobId } = await queue.dispatch('send-welcome-email', { userId: '123' });
 
-// Send with delay (5 seconds)
-await queue.send({ orderId: '124', action: 'notify' }, 5);
+// --- Consumer (composition root / worker) ---
+queue.process<{ userId: string }>('send-welcome-email', async (job) => {
+  await sendEmail(job.data.userId);
+});
 
-// Receive messages
-const messages = await queue.receive(10, 30); // max 10, 30s visibility timeout
-
-for (const msg of messages) {
-  try {
-    // Process message
-    await processOrder(msg.data);
-    await queue.delete(msg.id);
-  } catch (error) {
-    // Message will become visible again after timeout
-  }
-}
+// --- Legacy add() API (still supported) ---
+await queue.add('send-welcome-email', { userId: '123' }, { delay: 5000 });
 ```
 
 ### Database

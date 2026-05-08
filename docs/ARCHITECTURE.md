@@ -1,8 +1,8 @@
 # EcomSaaS Architecture
 
 > **Version:** 1.0.0  
-> **Last Updated:** May 4, 2026  
-> **Status:** Active Development — Phase 7.3 complete; Phase 7.4 worker infrastructure is in place, but scheduled job business logic is still pending
+> **Last Updated:** May 6, 2026  
+> **Status:** Active development. Core commerce flows through Phase 7.3 are implemented, Phase 7.4 worker runtime infrastructure is in place, and the next roadmap priorities focus on AI workflows, storefront depth, analytics, and observability.
 
 ## Overview
 
@@ -50,11 +50,11 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 - Multi-vendor payment splitting (Stripe Connect)
 - Subscription billing
 
-**Blockchain Payments:**
+**Blockchain & Token Features (Exploratory):**
 
-- Crypto payments via Polygon chain
-- Store fundraising through token issuance
-- Rewards system (token accumulation)
+- Crypto payments via Polygon remain an exploratory extension, not an active near-term roadmap item
+- Store fundraising through token issuance is parked behind current product and operational priorities
+- Rewards concepts remain part of the long-term backlog rather than the active delivery path
 
 ### 5. AI-Powered Management (Planned)
 
@@ -143,9 +143,9 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 #### **Payments & Blockchain**
 
 - **Payments:** Stripe + Stripe Connect (multi-vendor)
-- **Blockchain:** Polygon (MATIC)
-- **Smart Contracts:** Solidity
-- **Web3 Integration:** ethers.js / wagmi
+- **Blockchain:** Polygon (MATIC) — exploratory backlog only
+- **Smart Contracts:** Solidity / Foundry scaffold retained for future work
+- **Web3 Integration:** ethers.js / wagmi when the parked blockchain track is reactivated
 
 #### **Infrastructure (Planned)**
 
