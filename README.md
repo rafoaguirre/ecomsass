@@ -4,9 +4,31 @@ A modern, scalable multi-tenant e-commerce platform enabling vendors to create a
 
 > **Portfolio Project**: This project demonstrates modern full-stack development practices, clean architecture, monorepo organization, and integration of production technologies including TypeScript, NestJS, Next.js, Supabase, and Stripe.
 
-> **🤖 AI-Assisted Development**: This project leverages generative AI (GitHub Copilot, Claude) as development tools for code generation and documentation. All AI-generated code is reviewed, refined, tested, and supervised by the developer. Architectural decisions, system design, and implementation strategies are human-driven. This approach demonstrates effective collaboration with modern AI development tools while maintaining code quality and understanding.
+> **🤖 AI-Assisted Development**: Generative AI tools were used to accelerate drafting and iteration, but architecture, implementation decisions, and final code quality remain developer-owned, reviewed, and tested.
 
-> **⚠️ Security Notice**: This is a portfolio/learning project with security features being implemented progressively. It is not yet production-ready. Deep security hardening, compliance measures, and comprehensive penetration testing will be added in later development phases.
+> **⚠️ Security Status**: This is an actively developed portfolio project. Core application security controls are in place, but production hardening is still in progress. Formal compliance work, exhaustive penetration testing, and additional operational safeguards remain on the roadmap before any production deployment.
+
+## 🧭 What This Project Demonstrates
+
+- A production-oriented TypeScript monorepo spanning API, worker, storefront, vendor dashboard, and shared packages
+- Clean Architecture boundaries with reusable domain, application, infrastructure, contracts, validation, and UI layers
+- End-to-end commerce workflows including authentication, catalog management, checkout, Stripe payments, order handling, and vendor operations
+- Practical platform concerns such as queue-backed background work, Redis integration, health checks, shared tooling, and progressive observability planning
+- A roadmap that intentionally extends into AI-assisted operations, storefront tooling, analytics, and production readiness work
+
+## 🏛️ Architecture At a Glance
+
+```mermaid
+flowchart LR
+	Vendor[Vendor App\nNext.js] --> Api[NestJS API]
+	Storefront[Storefront App\nNext.js] --> Api
+	Worker[Background Worker\nNode.js + BullMQ] --> Redis[Redis / BullMQ]
+	Api --> Redis
+	Api --> AppLayer[Application + Domain Packages]
+	Worker --> AppLayer
+	Api --> Supabase[Supabase]
+	Api --> Stripe[Stripe]
+```
 
 ## 📚 Documentation
 
@@ -26,7 +48,7 @@ A modern, scalable multi-tenant e-commerce platform enabling vendors to create a
 - **Stripe Payments**: Payment processing with provider-neutral gateway abstraction
 - **Clean Architecture**: Shared domain and application layers with ports & adapters
 - **Security Hardening**: Auth guards, ownership verification, body size limits, config validation
-- **Blockchain Ready**: Foundry scaffold and pluggable `PaymentGateway` port for future crypto payments (Polygon)
+- **Experimental Blockchain Scaffold**: Foundry scaffold and pluggable `PaymentGateway` port remain available for future crypto exploration
 
 ## 📋 What's Implemented
 
@@ -54,12 +76,22 @@ A modern, scalable multi-tenant e-commerce platform enabling vendors to create a
 | --------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **7.4 — Background Worker** | Worker process and scheduled job plumbing | Standalone Node.js worker, BullMQ consumers, croner-based scheduler, graceful shutdown, and Docker Compose service are implemented; reconciliation/alert/cleanup handlers are still stubs |
 
-### 🔜 Up Next
+### 🔜 Selected Next Priorities
 
-| Phase                         | Description                                                                          |
-| ----------------------------- | ------------------------------------------------------------------------------------ |
-| **7.4 — Finish Worker Logic** | Replace scheduled job stubs with real reconciliation, alerting, and cleanup behavior |
-| **8 — Blockchain**            | Smart contracts, crypto payments, fundraising, rewards (Polygon)                     |
+These are the next highest-value roadmap slices for the portfolio narrative. See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the full phased sequence, including Phases 9 and 10.
+
+| Phase                           | Description                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **7.4 — Finish Worker Logic**   | Replace scheduled job stubs with real reconciliation, alerting, and cleanup behavior             |
+| **8 — AI Vendor Copilot**       | Safe tool-driven assistant for store management, drafting, and approved actions                  |
+| **11.1 — New Relic Foundation** | Parallel track: core traces, browser monitoring, worker instrumentation, and operator dashboards |
+
+## 🚧 Current Limitations / Next Steps
+
+- Background worker infrastructure is in place, but scheduled reconciliation, alerting, and cleanup handlers still need real business logic.
+- The AI vendor copilot, analytics flows, and observability expansion are planned roadmap items rather than finished product surfaces.
+- Infrastructure automation exists as early scaffolding and still needs deeper deployment, environment, and production-operations maturity.
+- The platform is suitable for portfolio review and architectural discussion, but it is not yet represented as production-audited software.
 
 ## 🏗️ Architecture
 

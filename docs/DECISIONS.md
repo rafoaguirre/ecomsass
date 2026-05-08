@@ -1,6 +1,6 @@
 # Technical Decisions Summary
 
-> Quick reference for key architectural and implementation decisions made for the EcomSaaS project.
+> Quick reference for the architectural decisions shaping the current implementation and near-term roadmap.
 
 ## Core Technology Decisions
 
@@ -29,7 +29,7 @@
 - Connects to the same Redis/BullMQ queue as the API
 - **Cron scheduler:** croner library drives periodic job enqueuing
 - **Schedules:** Payment reconciliation (hourly), low-stock alerts (daily @ 06:00 UTC), stale order cleanup (daily @ 03:00 UTC)
-- **Processors:** Stub implementations — real business logic plugs in as domain services become available
+- **Processors:** Runtime wiring is implemented; reconciliation, alerting, and cleanup business logic are the remaining follow-up slice
 - **Shutdown:** Graceful SIGTERM/SIGINT handling — stops crons, drains worker, closes queue
 - **Docker:** Dedicated Compose service with Redis health dependency
 
@@ -166,7 +166,13 @@
 - Wallet connection UX
 - Gas fee handling
 - Testnet vs mainnet deployment
-- → Detailed design when Phase 9 begins
+- → Detailed design only after the parked blockchain backlog is explicitly reactivated
+
+### Observability Platform
+
+- **Current roadmap default:** New Relic
+- Rationale: prior team familiarity lowers implementation risk and increases the chance of shipping meaningful APM, browser monitoring, worker instrumentation, and dashboards early
+- Implementation approach: instrument API, frontends, and worker first; keep shared tracing abstractions in `packages/infrastructure/tracing` where practical
 
 ### API Versioning
 
