@@ -12,7 +12,49 @@ export interface WorkerConfig {
   nodeEnv: string;
   /** Log level override. */
   logLevel: string;
+  /** Optional Supabase admin configuration for scheduled jobs. */
+  supabase: {
+    url: string;
+    serviceRoleKey: string;
+  } | null;
+  /** Optional Stripe configuration for payment reconciliation. */
+  stripe: {
+    secretKey: string;
+  } | null;
+  /** Email delivery settings for worker notifications. */
+  email: {
+    apiKey?: string;
+    fromEmail: string;
+    fromName: string;
+  };
+  /** In-process cron scheduler. Off by default; Cloud Scheduler is the source of truth. */
+  scheduler: {
+    enabled: boolean;
+  };
 }
+
+/**
+ * Optional runtime keys that may be resolved from the configured secrets provider
+ * before the worker reads process.env.
+ */
+export const OPTIONAL_PRELOAD_KEYS = [
+  'REDIS_URL',
+  'REDIS_HOST',
+  'REDIS_PORT',
+  'REDIS_PASSWORD',
+  'REDIS_TLS',
+  'REDIS_CA_CERT_BASE64',
+  'QUEUE_NAME',
+  'NODE_ENV',
+  'LOG_LEVEL',
+  'SUPABASE_URL',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'STRIPE_SECRET_KEY',
+  'RESEND_API_KEY',
+  'EMAIL_FROM',
+  'EMAIL_FROM_NAME',
+  'SCHEDULER_ENABLED',
+] as const;
 
 /**
  * Resolve worker configuration from process.env.
@@ -21,22 +63,66 @@ export interface WorkerConfig {
 export function resolveConfig(): WorkerConfig {
   const redisUrl = process.env['REDIS_URL'];
   const redisHost = process.env['REDIS_HOST'];
+  const redisPassword = process.env['REDIS_PASSWORD']?.trim();
+  const redisTls = process.env['REDIS_TLS'];
+  const redisCa = parseBase64Certificate(process.env['REDIS_CA_CERT_BASE64']);
+  const supabaseUrl = process.env['SUPABASE_URL'];
+  const supabaseServiceRoleKey = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+  const stripeSecretKey = process.env['STRIPE_SECRET_KEY'];
 
   let redis: RedisConnectionConfig;
 
   if (redisUrl) {
-    redis = parseRedisUrl(redisUrl);
+    const parsed = parseRedisUrl(redisUrl);
+    redis = { ...parsed, tls: parseBoolean(redisTls, parsed.tls ?? false), ca: redisCa };
   } else if (redisHost) {
     const portRaw = process.env['REDIS_PORT'] ?? '6379';
-    redis = { host: redisHost, port: parseRedisPort(portRaw) };
+    redis = {
+      host: redisHost,
+      port: parseRedisPort(portRaw),
+      password: redisPassword || undefined,
+      tls: parseBoolean(redisTls, false),
+      ca: redisCa,
+    };
   } else {
     throw new Error('Worker requires Redis — set REDIS_URL or REDIS_HOST');
   }
+
+  const supabase =
+    supabaseUrl && supabaseServiceRoleKey
+      ? { url: supabaseUrl, serviceRoleKey: supabaseServiceRoleKey }
+      : null;
+
+  const stripe = stripeSecretKey ? { secretKey: stripeSecretKey } : null;
 
   return {
     redis,
     queueName: process.env['QUEUE_NAME'] ?? 'ecomsaas',
     nodeEnv: process.env['NODE_ENV'] ?? 'development',
     logLevel: process.env['LOG_LEVEL'] ?? 'info',
+    supabase,
+    stripe,
+    email: {
+      apiKey: process.env['RESEND_API_KEY'],
+      fromEmail: process.env['EMAIL_FROM'] ?? 'noreply@ecomsaas.dev',
+      fromName: process.env['EMAIL_FROM_NAME'] ?? 'EcomSaaS',
+    },
+    scheduler: {
+      enabled: parseBoolean(process.env['SCHEDULER_ENABLED'], false),
+    },
   };
+}
+
+function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined || raw === '') return fallback;
+  const v = raw.toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(v)) return true;
+  if (['0', 'false', 'no', 'off'].includes(v)) return false;
+  return fallback;
+}
+
+function parseBase64Certificate(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  return Buffer.from(trimmed, 'base64').toString('utf8');
 }
