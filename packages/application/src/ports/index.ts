@@ -14,3 +14,24 @@ export type {
 } from './PaymentGateway';
 export type { WebhookEventLog } from './WebhookEventLog';
 export type { EmailSender, EmailMessage, EmailAddress, EmailResult } from './EmailSender';
+export type { JobDispatcher, JobDispatchReceipt } from './JobDispatcher';
+export type {
+  LowStockAlertProduct,
+  LowStockAlertStore,
+  LowStockAlertSource,
+} from './LowStockAlertSource';
+export type { SendLowStockAlertInput, LowStockAlertNotifier } from './LowStockAlertNotifier';
+export type {
+  PaymentReconciliationGateway,
+  ReconciledPaymentState,
+  ReconciledPaymentStatus,
+} from './PaymentReconciliationGateway';
+export type {
+  PaymentReconciliationSaveOutcome,
+  PaymentReconciliationStore,
+} from './PaymentReconciliationStore';
+export type {
+  FindStaleOrdersInput,
+  StaleOrderCancellationOutcome,
+  StaleOrderCleanupStore,
+} from './StaleOrderCleanupStore';

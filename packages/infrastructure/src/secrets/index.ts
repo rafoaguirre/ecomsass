@@ -3,6 +3,7 @@ export type {
   SecretsManagerOptions,
   InfisicalSecretsConfig,
   InfisicalClient,
+  BootstrapEnvWithSecretsOptions,
   PreloadSecretsOptions,
   ApplySecretsToEnvOptions,
 } from './SecretsManager';
@@ -13,7 +14,9 @@ export {
   InMemorySecretsManager,
   SecretNotFoundError,
   preloadSecrets,
+  bootstrapEnvWithSecrets,
   applySecretsToEnv,
   createSecretsManager,
+  resolveSecretsManagerOptionsFromEnv,
   defaultSecretsManager,
 } from './SecretsManager';

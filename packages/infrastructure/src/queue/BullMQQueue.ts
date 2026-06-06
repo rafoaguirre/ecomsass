@@ -1,4 +1,5 @@
 import { Queue as BullQueue, Worker, type ConnectionOptions, type JobsOptions } from 'bullmq';
+import type { JobDispatcher, JobDispatchReceipt } from '@ecomsaas/application/ports';
 import type { Queue, Job, JobOptions, JobProcessor } from './Queue';
 import { QueueError } from './Queue';
 
@@ -9,7 +10,7 @@ import { QueueError } from './Queue';
  * sharing the same Redis connection. Handlers are dispatched by job name
  * via an internal registry, preventing jobs from being silently dropped.
  */
-export class BullMQQueue implements Queue {
+export class BullMQQueue implements Queue, JobDispatcher {
   private readonly queue: BullQueue;
   private readonly handlers = new Map<string, JobProcessor<unknown>>();
   private worker: Worker | null = null;
@@ -106,5 +107,10 @@ export class BullMQQueue implements Queue {
   /** Get the underlying BullMQ Queue instance (for Bull Board). */
   getBullQueue(): BullQueue {
     return this.queue;
+  }
+
+  async dispatch<TPayload>(jobName: string, payload: TPayload): Promise<JobDispatchReceipt> {
+    const jobId = await this.add(jobName, payload);
+    return { jobId };
   }
 }

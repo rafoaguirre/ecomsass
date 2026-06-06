@@ -288,6 +288,13 @@ export interface PreloadSecretsOptions extends ApplySecretsToEnvOptions {
   attachToEnv?: boolean;
 }
 
+export interface BootstrapEnvWithSecretsOptions extends ApplySecretsToEnvOptions {
+  requiredKeys?: readonly string[];
+  optionalKeys?: readonly string[];
+  attachToEnv?: boolean;
+  manager?: SecretsManager;
+}
+
 /**
  * Preload required secrets once at startup.
  * Returns a typed map that can be injected throughout the app.
@@ -334,6 +341,92 @@ export interface SecretsManagerOptions {
    * Optional custom Infisical client implementation (useful for tests).
    */
   infisicalClient?: InfisicalClient;
+}
+
+const VALID_ENV_PROVIDERS = ['env', 'infisical'] as const;
+
+/**
+ * Resolve secrets manager configuration from runtime environment variables.
+ *
+ * Intended for process bootstrap before the main application reads from
+ * `process.env`.
+ */
+export function resolveSecretsManagerOptionsFromEnv(
+  env: Record<string, string | undefined> = process.env
+): SecretsManagerOptions {
+  const rawProvider = env['SECRETS_PROVIDER'] ?? 'env';
+
+  if (!VALID_ENV_PROVIDERS.includes(rawProvider as (typeof VALID_ENV_PROVIDERS)[number])) {
+    throw new Error(
+      `Invalid SECRETS_PROVIDER "${rawProvider}". Expected one of: ${VALID_ENV_PROVIDERS.join(', ')}`
+    );
+  }
+
+  if (rawProvider === 'env') {
+    return { type: 'env', env };
+  }
+
+  const clientId = env['INFISICAL_CLIENT_ID'];
+  const clientSecret = env['INFISICAL_CLIENT_SECRET'];
+  const projectId = env['INFISICAL_PROJECT_ID'];
+
+  if (!clientId || !clientSecret || !projectId) {
+    throw new Error(
+      'SECRETS_PROVIDER=infisical requires INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, and INFISICAL_PROJECT_ID environment variables.'
+    );
+  }
+
+  return {
+    type: 'infisical',
+    env,
+    infisical: {
+      clientId,
+      clientSecret,
+      projectId,
+      environment: env['INFISICAL_ENVIRONMENT'] ?? 'dev',
+      secretPath: env['INFISICAL_SECRET_PATH'] ?? '/',
+      siteUrl: env['INFISICAL_SITE_URL'],
+    },
+  };
+}
+
+/**
+ * Populate an environment object from the configured secrets provider.
+ *
+ * Required keys must exist in the provider. Optional keys are loaded when
+ * available, which allows non-secret config values to live in the same source.
+ */
+export async function bootstrapEnvWithSecrets(
+  options: BootstrapEnvWithSecretsOptions = {}
+): Promise<Record<string, string>> {
+  const env = options.env ?? process.env;
+  const manager = options.manager ?? createSecretsManager(resolveSecretsManagerOptionsFromEnv(env));
+  const requiredKeys = [...(options.requiredKeys ?? [])];
+  const optionalKeys = [...(options.optionalKeys ?? [])];
+
+  const resolved = requiredKeys.length
+    ? await preloadSecrets(manager, requiredKeys, { attachToEnv: false })
+    : {};
+
+  for (const key of optionalKeys) {
+    if (resolved[key] !== undefined) {
+      continue;
+    }
+
+    const value = await manager.get(key);
+    if (value !== undefined) {
+      resolved[key] = value;
+    }
+  }
+
+  if (options.attachToEnv ?? true) {
+    applySecretsToEnv(resolved, {
+      env,
+      overwriteExisting: options.overwriteExisting,
+    });
+  }
+
+  return resolved;
 }
 
 /**

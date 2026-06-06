@@ -152,6 +152,12 @@ importers:
 
   backends/worker:
     dependencies:
+      '@ecomsaas/application':
+        specifier: workspace:^
+        version: link:../../packages/application
+      '@ecomsaas/domain':
+        specifier: workspace:^
+        version: link:../../packages/domain
       '@ecomsaas/infrastructure':
         specifier: workspace:^
         version: link:../../packages/infrastructure
@@ -161,6 +167,9 @@ importers:
       croner:
         specifier: ^9.1.0
         version: 9.1.0
+      stripe:
+        specifier: ^22.0.1
+        version: 22.0.1(@types/node@22.19.17)
     devDependencies:
       '@swc/core':
         specifier: ^1.11.22
@@ -390,6 +399,9 @@ importers:
       '@ecomsaas/application':
         specifier: workspace:*
         version: link:../application
+      '@ecomsaas/domain':
+        specifier: workspace:*
+        version: link:../domain
       '@infisical/sdk':
         specifier: ^5.0.0
         version: 5.0.0

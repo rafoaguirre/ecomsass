@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   applySecretsToEnv,
+  bootstrapEnvWithSecrets,
   createSecretsManager,
   EnvSecretsManager,
   InfisicalSecretsManager,
   InMemorySecretsManager,
   preloadSecrets,
+  resolveSecretsManagerOptionsFromEnv,
   SecretNotFoundError,
 } from './SecretsManager';
 import type { SecretsManager } from './SecretsManager';
@@ -173,6 +175,95 @@ describe('preloadSecrets', () => {
     expect(resolved).toEqual({ A: '1', B: '2' });
     expect(targetEnv.A).toBe('1');
     expect(targetEnv.B).toBe('existing');
+  });
+});
+
+describe('resolveSecretsManagerOptionsFromEnv', () => {
+  it('should default to env provider', () => {
+    const options = resolveSecretsManagerOptionsFromEnv({});
+
+    expect(options).toEqual({
+      type: 'env',
+      env: {},
+    });
+  });
+
+  it('should resolve infisical provider options from env', () => {
+    const env = {
+      SECRETS_PROVIDER: 'infisical',
+      INFISICAL_CLIENT_ID: 'client-id',
+      INFISICAL_CLIENT_SECRET: 'client-secret',
+      INFISICAL_PROJECT_ID: 'project-id',
+      INFISICAL_ENVIRONMENT: 'prod',
+      INFISICAL_SECRET_PATH: '/backend',
+      INFISICAL_SITE_URL: 'https://app.infisical.test',
+    };
+
+    expect(resolveSecretsManagerOptionsFromEnv(env)).toEqual({
+      type: 'infisical',
+      env,
+      infisical: {
+        clientId: 'client-id',
+        clientSecret: 'client-secret',
+        projectId: 'project-id',
+        environment: 'prod',
+        secretPath: '/backend',
+        siteUrl: 'https://app.infisical.test',
+      },
+    });
+  });
+
+  it('should throw when infisical bootstrap vars are missing', () => {
+    expect(() =>
+      resolveSecretsManagerOptionsFromEnv({
+        SECRETS_PROVIDER: 'infisical',
+        INFISICAL_CLIENT_ID: 'client-id',
+      })
+    ).toThrow('SECRETS_PROVIDER=infisical requires INFISICAL_CLIENT_ID');
+  });
+});
+
+describe('bootstrapEnvWithSecrets', () => {
+  it('should resolve required and optional keys and attach them to env', async () => {
+    const manager = new InMemorySecretsManager();
+    await manager.set('A', '1');
+    await manager.set('B', '2');
+
+    const env: Record<string, string | undefined> = {
+      SECRETS_PROVIDER: 'env',
+      A: 'existing',
+    };
+
+    const resolved = await bootstrapEnvWithSecrets({
+      manager,
+      env,
+      requiredKeys: ['A'],
+      optionalKeys: ['B', 'C'],
+      overwriteExisting: false,
+    });
+
+    expect(resolved).toEqual({ A: '1', B: '2' });
+    expect(env.A).toBe('existing');
+    expect(env.B).toBe('2');
+  });
+
+  it('should create the manager from env when none is provided', async () => {
+    const env: Record<string, string | undefined> = {
+      SECRETS_PROVIDER: 'env',
+      REQUIRED_KEY: 'value',
+      OPTIONAL_KEY: 'optional',
+    };
+
+    const resolved = await bootstrapEnvWithSecrets({
+      env,
+      requiredKeys: ['REQUIRED_KEY'],
+      optionalKeys: ['OPTIONAL_KEY'],
+    });
+
+    expect(resolved).toEqual({
+      REQUIRED_KEY: 'value',
+      OPTIONAL_KEY: 'optional',
+    });
   });
 });
 
