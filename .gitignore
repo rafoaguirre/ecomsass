@@ -53,6 +53,8 @@ Thumbs.db
 *.pid
 *.seed
 *.pid.lock
+build_output.txt
+typecheck_output.txt
 
 # Temporary test files (not committed)
 **/test.ts
