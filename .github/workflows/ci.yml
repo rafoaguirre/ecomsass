@@ -43,18 +43,41 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed files
+        id: changed-files
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            code:
+              - '**/*'
+              - '!README.md'
+              - '!docs/**'
+              - '!**/*.md'
+            deps:
+              - 'pnpm-lock.yaml'
+              - '**/package.json'
+
+      - name: Skip heavy checks for docs-only changes
+        if: steps.changed-files.outputs.code != 'true'
+        run: echo 'Docs-only changes detected; skipping install, build, lint, type-check, and test steps.'
 
       - name: Setup pnpm
+        if: steps.changed-files.outputs.code == 'true'
         uses: pnpm/action-setup@v4
         # Reads version from packageManager field in package.json
 
       - name: Setup Node.js
+        if: steps.changed-files.outputs.code == 'true'
         uses: actions/setup-node@v4
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
 
       - name: Cache Turborepo
+        if: steps.changed-files.outputs.code == 'true'
         uses: actions/cache@v4
         with:
           path: .turbo
@@ -64,38 +87,37 @@ jobs:
             turbo-${{ runner.os }}-
 
       - name: Install Foundry
+        if: steps.changed-files.outputs.code == 'true'
         uses: foundry-rs/foundry-toolchain@v1
 
-      - name: Detect dependency changes
-        id: deps-changed
-        uses: dorny/paths-filter@v3
-        with:
-          filters: |
-            deps:
-              - 'pnpm-lock.yaml'
-              - '**/package.json'
-
       - name: Install dependencies
+        if: steps.changed-files.outputs.code == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Audit dependencies
-        if: steps.deps-changed.outputs.deps == 'true'
+        if: steps.changed-files.outputs.code == 'true' && steps.changed-files.outputs.deps == 'true'
         run: pnpm run audit
 
       - name: Build
+        if: steps.changed-files.outputs.code == 'true'
         run: pnpm build
 
       - name: Lint
+        if: steps.changed-files.outputs.code == 'true'
         run: pnpm lint
 
       - name: Type check
+        if: steps.changed-files.outputs.code == 'true'
         run: pnpm type-check
 
       - name: Unit tests
+        if: steps.changed-files.outputs.code == 'true'
         run: pnpm test
 
       - name: API e2e tests
+        if: steps.changed-files.outputs.code == 'true'
         run: pnpm --filter @ecomsaas/api test:e2e
 
       - name: Format check
+        if: steps.changed-files.outputs.code == 'true'
         run: pnpm format:check

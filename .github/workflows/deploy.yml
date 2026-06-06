@@ -1,0 +1,141 @@
+name: Deploy API (gcp demo)
+
+# This workflow path/name is the one trusted by the GCP Workload Identity
+# Federation provider in infra/terraform/gcp/access. If you rename or move
+# this file, update `github_allowed_workflow_refs` in the access workspace
+# or all OIDC token exchanges to GCP will start failing.
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'backends/api/**'
+      - 'packages/**'
+      - 'infra/docker/api.Dockerfile'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Optional reason for manual deploy'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-api-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+  ARTIFACT_REGISTRY_REPO: ${{ vars.ARTIFACT_REGISTRY_REPO || 'ecomsaas-images' }}
+  CLOUD_RUN_API_SERVICE: ${{ vars.CLOUD_RUN_API_SERVICE || 'ecomsaas-api' }}
+  IMAGE_NAME: api
+
+jobs:
+  build-and-deploy:
+    name: Build, push and deploy API
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compute image tags from branch name
+        id: tags
+        shell: bash
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          # Sanitize branch name into a Docker-compliant tag:
+          # lowercase, only [a-z0-9._-], collapse runs, trim leading/trailing
+          # separators, hard cap at 50 characters for readability. Docker tags
+          # allow up to 128 chars, but keeping them short helps gcloud and AR.
+          RAW="$BRANCH_NAME"
+          SAN="$(printf '%s' "$RAW" | tr '[:upper:]' '[:lower:]')"
+          SAN="$(printf '%s' "$SAN" | sed -E 's#[^a-z0-9._-]+#-#g')"
+          SAN="$(printf '%s' "$SAN" | sed -E 's#[-.]+#-#g; s#^[-.]+##; s#[-.]+$##')"
+          SAN="$(printf '%s' "$SAN" | cut -c1-50)"
+          SAN="$(printf '%s' "$SAN" | sed -E 's#[-.]+$##')"
+          if [ -z "$SAN" ]; then SAN="branch"; fi
+
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          IMMUTABLE="${SAN}-${SHORT_SHA}"
+
+          echo "branch_tag=$SAN" >> "$GITHUB_OUTPUT"
+          echo "immutable_tag=$IMMUTABLE" >> "$GITHUB_OUTPUT"
+          echo "Computed branch_tag=$SAN immutable_tag=$IMMUTABLE"
+
+      - name: Authenticate to GCP via Workload Identity Federation
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA_EMAIL }}
+          token_format: access_token
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Configure docker for Artifact Registry
+        run: |
+          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compose image tag list
+        id: image
+        shell: bash
+        env:
+          REGISTRY_HOST: ${{ env.GCP_REGION }}-docker.pkg.dev
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          REPO: ${{ env.ARTIFACT_REGISTRY_REPO }}
+          IMAGE: ${{ env.IMAGE_NAME }}
+          BRANCH_TAG: ${{ steps.tags.outputs.branch_tag }}
+          IMMUTABLE_TAG: ${{ steps.tags.outputs.immutable_tag }}
+        run: |
+          set -euo pipefail
+          BASE="${REGISTRY_HOST}/${PROJECT_ID}/${REPO}/${IMAGE}"
+          TAGS=("${BASE}:${IMMUTABLE_TAG}" "${BASE}:${BRANCH_TAG}")
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            TAGS+=("${BASE}:latest")
+          fi
+          # Comma-separated list consumed by docker/build-push-action.
+          IFS=','
+          echo "tags=${TAGS[*]}" >> "$GITHUB_OUTPUT"
+          echo "deploy_image=${BASE}:${IMMUTABLE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/api.Dockerfile
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy new revision to Cloud Run
+        # Hard gate: only the protected main branch can move Cloud Run, even
+        # though the GCP OIDC trust allows any branch to push images. This is
+        # intentional defense-in-depth: a misconfigured trust on the GCP side
+        # cannot turn a feature-branch push into a prod deploy because this
+        # job-level guard runs in GitHub Actions before any deploy call.
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          gcloud run deploy "${CLOUD_RUN_API_SERVICE}" \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --region "${GCP_REGION}" \
+            --image "${{ steps.image.outputs.deploy_image }}" \
+            --quiet
