@@ -35,6 +35,15 @@ export interface AppConfig {
   /** Redis port when not using REDIS_URL. @default '6379' */
   readonly REDIS_PORT?: string;
 
+  /** Redis password when not using REDIS_URL. */
+  readonly REDIS_PASSWORD?: string;
+
+  /** Whether Redis requires TLS when not using a rediss:// URL. */
+  readonly REDIS_TLS?: string;
+
+  /** Base64-encoded Redis server CA certificate for TLS endpoints. */
+  readonly REDIS_CA_CERT_BASE64?: string;
+
   /** Bull Board admin username. @default 'admin' */
   readonly BULL_BOARD_USER?: string;
 
@@ -49,6 +58,9 @@ export interface AppConfig {
 
   /** Default sender display name. @default 'EcomSaaS' */
   readonly EMAIL_FROM_NAME?: string;
+
+  /** Expected Google service-account email allowed to invoke internal scheduled jobs. */
+  readonly AUTOMATION_INVOKER_EMAIL?: string;
 }
 
 /**
@@ -62,4 +74,34 @@ export const REQUIRED_SECRET_KEYS = [
   'SUPABASE_JWT_SECRET',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
+] as const;
+
+/**
+ * Optional runtime configuration that may also be sourced from the secrets
+ * provider and attached to process.env during bootstrap.
+ */
+export const OPTIONAL_PRELOAD_KEYS = [
+  'PORT',
+  'NODE_ENV',
+  'CORS_ORIGIN',
+  'REDIS_URL',
+  'REDIS_HOST',
+  'REDIS_PORT',
+  'REDIS_PASSWORD',
+  'REDIS_TLS',
+  'REDIS_CA_CERT_BASE64',
+  'BULL_BOARD_USER',
+  'BULL_BOARD_PASSWORD',
+  'RESEND_API_KEY',
+  'EMAIL_FROM',
+  'EMAIL_FROM_NAME',
+  'AUTOMATION_INVOKER_EMAIL',
+  'STORAGE_PROVIDER',
+  'STORAGE_BUCKET',
+  'STORAGE_REGION',
+  'STORAGE_ENDPOINT',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'STORAGE_FORCE_PATH_STYLE',
+  'STORAGE_PUBLIC_BASE_URL',
 ] as const;

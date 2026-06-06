@@ -1,10 +1,6 @@
 import { Global, Module, Logger, Inject, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  ConsoleEmailSender,
-  ResendEmailSender,
-  emailTemplates,
-} from '@ecomsaas/infrastructure/email';
+import { createEmailSender, emailTemplates } from '@ecomsaas/infrastructure/email';
 import type { EmailSender, EmailMessage } from '@ecomsaas/application/ports';
 import type { Queue } from '@ecomsaas/infrastructure/queue';
 import { JOB_QUEUE } from '../redis';
@@ -50,22 +46,21 @@ const logger = new Logger('EmailModule');
     {
       provide: EMAIL_SENDER,
       useFactory: (config: ConfigService): EmailSender => {
-        const apiKey = config.get<string>('RESEND_API_KEY');
-        const fromEmail = config.get<string>('EMAIL_FROM') ?? 'noreply@ecomsaas.dev';
-        const fromName = config.get<string>('EMAIL_FROM_NAME') ?? 'EcomSaaS';
+        const { sender, mode } = createEmailSender({
+          apiKey: config.get<string>('RESEND_API_KEY'),
+          fromEmail: config.get<string>('EMAIL_FROM') ?? 'noreply@ecomsaas.dev',
+          fromName: config.get<string>('EMAIL_FROM_NAME') ?? 'EcomSaaS',
+        });
 
-        if (!apiKey) {
+        if (mode === 'console') {
           logger.warn(
             'RESEND_API_KEY not configured — using console email sender (emails printed to stdout)'
           );
-          return new ConsoleEmailSender();
+          return sender;
         }
 
         logger.log('Resend email sender initialized');
-        return new ResendEmailSender({
-          apiKey,
-          defaultFrom: { email: fromEmail, name: fromName },
-        });
+        return sender;
       },
       inject: [ConfigService],
     },
