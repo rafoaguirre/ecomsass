@@ -1,6 +1,6 @@
 # Implementation Plan
 
-> **Status:** In progress — core commerce work through Phase 7.3 is complete, and Phase 7.4 is focused on finishing worker-side business logic  
+> **Status:** In progress — core commerce work through the core Phase 7.4 worker slice is complete. The next active worker follow-ups are 10.4 operational hardening and a partially implemented 10.5 low-idle worker redesign, while Phases 8-11 remain planned product and platform epics.  
 > **Start Date:** January 22, 2026  
 > **Estimated Duration:** 30-33 weeks (part-time, extended after the May 2026 roadmap reprioritization)
 
@@ -867,7 +867,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 **Goal:** Create the worker application and scheduled job infrastructure, then implement the reconciliation, alerting, and cleanup job logic.
 
-**Status:** In Progress — standalone Node.js worker, BullMQ consumers, cron registration, and graceful shutdown are implemented. The three scheduled processors are still stubs and need real business logic before this phase can be considered complete.
+**Status:** Completed for the core worker slice — standalone Node.js worker, BullMQ consumers, cron registration, graceful shutdown, and the three scheduled processors now run through application use cases with worker-side adapters. Follow-up notification preferences and durable email idempotency are tracked in 10.4.
 
 **Deliverables:**
 
@@ -876,9 +876,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 - [x] Register cron schedules for payment reconciliation (hourly), low-stock alerts (daily), and stale order cleanup (daily)
 - [x] Implement BullMQ worker wiring with structured logging, retry/backoff, and graceful shutdown
 - [x] Add the worker to Turborepo and the current Redis-focused Docker Compose stack
-- [ ] Implement payment reconciliation processor logic
-- [ ] Implement low-stock alert processor logic
-- [ ] Implement stale order cleanup processor logic
+- [x] Implement payment reconciliation processor logic
+- [x] Implement low-stock alert processor logic
+- [x] Implement stale order cleanup processor logic
 
 **Architecture:**
 
@@ -896,6 +896,19 @@ Worker (scheduler) → Redis/BullMQ → Worker (consumer)
 - Redis + BullMQ operational, Bull Board accessible (7.2)
 - Order emails sending end-to-end (7.3)
 - Worker running scheduled jobs with real business behavior rather than stub handlers (7.4)
+
+### 7.5 Demo Redis Removal Direction
+
+**Goal:** Keep the low-cost `gcp/` demo stack Redis-free after the low-idle redesign while preserving Redis in `gcp-scale/` as the scalable reference architecture.
+
+**Status:** Implemented for the deployed `gcp/` demo stack
+
+**Decisions:**
+
+- `gcp/` now removes the Redis dependency by routing cron-driven automation through authenticated internal API jobs invoked by Cloud Scheduler.
+- `gcp-scale/` should continue to use Redis-backed queueing and caching to represent the higher-scale architecture.
+- Demo behavior may rely on direct execution or other non-Redis paths where durability is not a demo requirement.
+- Documentation must distinguish the Redis-free demo deployment from the Redis-backed `gcp-scale` reference architecture.
 
 ---
 
@@ -1115,13 +1128,13 @@ and completed background automation.
 
 ### 10.4 Worker Completion and Notification Preferences
 
-**Goal:** Complete the currently stubbed operational automation and give users control over resulting notifications.
+**Goal:** Harden the operational automation that now exists and give users control over resulting notifications.
 
 **Deliverables:**
 
-- [ ] Implement payment reconciliation processor logic
-- [ ] Implement low-stock alert processor logic
-- [ ] Implement stale order cleanup processor logic
+- [x] Implement payment reconciliation processor logic
+- [x] Implement low-stock alert processor logic
+- [x] Implement stale order cleanup processor logic
 - [ ] Add notification preferences for vendor operational alerts
 - [ ] Add durable cross-instance email job idempotency store
 
@@ -1132,6 +1145,43 @@ and completed background automation.
 - Realtime order updates work in both vendor and customer flows
 - All three worker scheduled processors run real business logic
 - Operational notifications can be enabled or disabled per vendor
+
+### 10.5 Low-Idle Worker Redesign
+
+Decision update: this redesign is now partially implemented. The demo `gcp/` stack deploys Cloud Scheduler-triggered internal API jobs and no longer deploys the always-on worker VM or Redis. The `gcp-scale` stack keeps Redis as part of the scalable reference architecture.
+
+**Goal:** Remove the demo stack's always-on worker cost floor when jobs are only cron-driven, without throwing away the BullMQ abstraction needed for higher-scale environments.
+
+**Status:** Partially implemented — the current worker process still mixes in-process cron scheduling and BullMQ consumption for the scale-oriented path, but the demo Terraform deployment now routes the three implemented cron-driven jobs through authenticated internal API endpoints triggered by Cloud Scheduler.
+
+**Implemented / Remaining Design:**
+
+- [x] Move payment reconciliation, low-stock alerts, and stale-order cleanup off the demo's in-process scheduler and into authenticated API automation endpoints.
+- [x] Route the demo `gcp/` deployment through Cloud Scheduler instead of the always-on worker VM.
+- [x] Remove the demo stack's Redis dependency from the deployed Terraform composition.
+- [ ] Split the worker runtime more explicitly into scheduler and consumer entrypoints for environments that still keep the long-lived worker.
+- [ ] Keep BullMQ only for genuinely asynchronous user-triggered work that benefits from retries, buffering, and queue inspection.
+- [ ] Make the dedicated BullMQ consumer optional by environment at the application packaging level, not only through Terraform composition.
+
+**Cost and Platform Notes:**
+
+- Cloud Scheduler's current free tier of 3 jobs per billing account exactly matches the three scheduled processors that exist today.
+- BullMQ on Redis is not a natural scale-to-zero fit because Redis cannot wake a dormant Cloud Run service to begin consuming queued work.
+- A scheduled "drain queue" Cloud Run Job is possible for demo environments, but it introduces queue latency and is a poor fit for latency-sensitive checkout or webhook follow-up flows.
+- The cheapest demo path is to let scheduled jobs bypass BullMQ entirely and call application use cases directly, while reserving BullMQ for future non-cron async flows.
+
+**Proposed Deliverables:**
+
+- [ ] Extract cron scheduling out of `backends/worker/src/main.ts`
+- [ ] Add authenticated automation endpoints or Cloud Run Job entrypoints for the three current scheduled processors
+- [ ] Make BullMQ consumer deployment optional per environment
+- [ ] Keep dedicated BullMQ consumer only for `gcp-scale` or after new non-cron async jobs land
+
+**Completion Criteria:**
+
+- Demo environments can drop the always-on worker VM when only scheduled automation is enabled
+- Scheduled automation still reuses the same application use cases and business rules
+- `gcp-scale` retains a dedicated consumer path for future queue-driven workloads
 
 ---
 

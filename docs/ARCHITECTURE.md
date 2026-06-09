@@ -1,8 +1,8 @@
 # EcomSaaS Architecture
 
 > **Version:** 1.0.0  
-> **Last Updated:** May 6, 2026  
-> **Status:** Active development. Core commerce flows through Phase 7.3 are implemented, Phase 7.4 worker runtime infrastructure is in place, and the next roadmap priorities focus on AI workflows, storefront depth, analytics, and observability.
+> **Last Updated:** May 9, 2026  
+> **Status:** Active development. Core commerce flows through Phase 7.4 are implemented, including payment reconciliation, low-stock alerts, and stale-order cleanup on the worker runtime. The next roadmap priorities focus on operational alert hardening, AI workflows, storefront depth, analytics, and observability.
 
 ## Overview
 
@@ -416,6 +416,7 @@ src/
 - API enqueues jobs to Redis via `BullMQQueue` adapter
 - Standalone `backends/worker/` process consumes jobs via BullMQ Worker
 - Worker runs cron scheduler (croner) → enqueues periodic jobs (payment reconciliation hourly, low-stock alerts daily, stale order cleanup daily)
+- Low-stock alerts, stale-order cleanup, and payment reconciliation are executed as application-layer use cases with worker-side adapters
 - `InMemoryQueue` fallback when Redis is not configured (local dev without Docker)
 - Shared queue configuration in `packages/infrastructure/queue`
 - Bull Board admin dashboard at `/admin/queues` (HTTP Basic Auth required in production)

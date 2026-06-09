@@ -9,10 +9,11 @@
 - ✅ Priority-based queuing
 - ✅ Cloud-agnostic (works on GCP, AWS, any Redis)
 - ✅ Easy to dockerize
-- Architecture: API enqueues jobs → Worker processes them
+- Architecture: scale-oriented environments keep API-enqueued jobs → Worker processes them, while the low-cost demo now runs the current cron-driven automation through authenticated internal API jobs
 - **Implemented:** `BullMQQueue` adapter in `packages/infrastructure/queue` with single-worker dispatch map, retry/backoff
 - **Admin:** Bull Board dashboard at `/admin/queues` (HTTP Basic Auth in production)
 - **Fallback:** Graceful degradation to `InMemoryQueue` when Redis is not configured
+- **Deployment direction:** keep Redis-backed BullMQ in `gcp-scale/`; the deployed low-cost `gcp/` demo now runs without Redis for the current cron-driven automation slice
 
 ### Email: **Resend**
 
@@ -20,7 +21,7 @@
 - `EmailSender` port in application layer, adapters in infrastructure
 - **Implemented:** `ResendEmailSender` (production) + `ConsoleEmailSender` (dev fallback)
 - **Templates:** Order confirmation, status update — pure functions with HTML escaping
-- **Async:** Email jobs enqueued via BullMQ, with best-effort per-process deduplication today and durable cross-instance idempotency still pending
+- **Async direction:** scalable deployments can keep BullMQ-backed email delivery; the low-cost demo deployment does not assume Redis-backed durability for the current cron-driven automation path
 - **Fallback:** Console sender when `RESEND_API_KEY` is not configured
 
 ### Background Worker: **Standalone Node.js + croner**
@@ -32,6 +33,7 @@
 - **Processors:** Runtime wiring is implemented; reconciliation, alerting, and cleanup business logic are the remaining follow-up slice
 - **Shutdown:** Graceful SIGTERM/SIGINT handling — stops crons, drains worker, closes queue
 - **Docker:** Dedicated Compose service with Redis health dependency
+- **Deployment direction:** the deployed demo path now uses Cloud Scheduler-triggered internal API jobs and drops Redis from `gcp/`; `gcp-scale/` keeps the worker plus Redis-backed queueing model
 
 ### Payment Processing: **Stripe Connect**
 
@@ -104,6 +106,7 @@
 - Frequently accessed endpoints
 - **Implemented:** `RedisCache` adapter in `packages/infrastructure/cache` (ioredis, key namespacing, TTL, mget/mset)
 - **Fallback:** Graceful degradation to `InMemoryCache` when Redis is not configured
+- **Deployment direction:** Redis caching remains part of `gcp-scale/`; the deployed low-cost `gcp/` demo stack no longer depends on Redis being present
 
 ### ID Generation Boundary
 
