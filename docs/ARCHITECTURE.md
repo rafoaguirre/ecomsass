@@ -1,12 +1,12 @@
 # EcomSaaS Architecture
 
 > **Version:** 1.0.0  
-> **Last Updated:** May 9, 2026  
-> **Status:** Active development. Core commerce flows through Phase 7.4 are implemented, including payment reconciliation, low-stock alerts, and stale-order cleanup on the worker runtime. The next roadmap priorities focus on operational alert hardening, AI workflows, storefront depth, analytics, and observability.
+> **Last Updated:** June 8, 2026  
+> **Status:** Active development. Core commerce flows through Phase 7.4 are implemented, including payment reconciliation, low-stock alerts, stale-order cleanup, durable notification idempotency, and vendor operational alert preferences. The next roadmap priorities focus on the remaining low-idle worker split, AI workflows, storefront depth, analytics, and observability.
 
 ## Overview
 
-EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create and manage their own online stores with Stripe payments, clean architecture, and a pluggable payment gateway designed for future crypto integration.
+EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create and manage their own online stores with Stripe-backed checkout, clean architecture, and a pluggable payment gateway designed for future crypto integration.
 
 ## Core Features
 
@@ -46,9 +46,9 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 
 **Traditional Payments:**
 
-- Stripe integration
-- Multi-vendor payment splitting (Stripe Connect)
-- Subscription billing
+- Stripe PaymentIntent checkout
+- Webhook-driven order confirmation with durable replay protection
+- Subscription billing remains planned
 
 **Blockchain & Token Features (Exploratory):**
 
@@ -128,7 +128,7 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 - **MCP Server:** Planned, not yet present in the repository
 - **Background Worker:** Node.js / TypeScript
 - **API Documentation:** Swagger / OpenAPI
-- **Testing:** Vitest / Jest
+- **Testing:** Vitest
 
 #### **Data Layer**
 
@@ -142,19 +142,19 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 
 #### **Payments & Blockchain**
 
-- **Payments:** Stripe + Stripe Connect (multi-vendor)
+- **Payments:** Stripe today; Stripe Connect remains deferred
 - **Blockchain:** Polygon (MATIC) — exploratory backlog only
 - **Smart Contracts:** Solidity / Foundry scaffold retained for future work
 - **Web3 Integration:** ethers.js / wagmi when the parked blockchain track is reactivated
 
-#### **Infrastructure (Planned)**
+#### **Infrastructure**
 
-- **Cloud Provider:** GCP / AWS (Terraform)
-- **CDN:** Cloudflare
+- **Cloud Provider:** GCP Terraform reference deployments (`infra/terraform/gcp` and `gcp-scale`)
+- **Edge / DNS:** Cloudflare modules are available in Terraform
 - **CI/CD:** GitHub Actions
 - **Secret Scanning:** Gitleaks in CI (`secret-scan` job + `.gitleaks.toml`)
 - **Containers:** Docker
-- **Orchestration:** Kubernetes (production)
+- **Runtime Shapes:** Cloud Run + Cloud Scheduler for the demo path, Cloud Run + Redis + worker VM for the scale reference path
 
 ## Clean Architecture Implementation
 
@@ -245,7 +245,7 @@ ecomsaas/
 │   ├── validation/             # Shared validation schemas — Zod
 │   └── infrastructure/         # Shared infra utilities
 ├── supabase/                   # Migrations and local Supabase config
-├── infra/                      # Reserved for IaC; Terraform/Kubernetes are still planned
+├── infra/                      # Docker, scripts, and Terraform reference deployments/modules
 ├── docs/                       # Architecture, decisions, setup, and planning docs
 └── scripts/                    # Build and deployment scripts
 ```
@@ -253,7 +253,6 @@ ecomsaas/
 Planned but not yet created in the workspace:
 
 - `backends/mcp/` for the vendor AI chat server
-- `infra/terraform/` for infrastructure as code
 - `packages/utils/` and `packages/config/` for additional shared helpers/config
 
 ## Key Architectural Decisions
@@ -356,21 +355,21 @@ src/
 - REST API support (primary)
 - No API versioning initially (add when needed)
 
-### 4. Stripe Connect for Multi-Vendor Payments
+### 4. Stripe Payment Gateway with Connect Deferred
 
-**Decision:** Use Stripe Connect for payment splitting
+**Decision:** Ship Stripe PaymentIntents first and keep Stripe Connect as a later extension.
 
-**Implementation:**
+**Current Implementation:**
 
-- Each vendor gets Stripe Connect account
-- Platform charges platform fee
-- Automatic payment distribution
-- Handles marketplace complexity
+- Single-provider Stripe gateway abstraction
+- Payment rows and webhook events persisted for replay-safe processing
+- Platform-level split payouts are not wired yet
 
-**Alternatives:**
+**Deferred Extension:**
 
-- Manual distribution: Complex, requires escrow
-- Different payment processor: Less robust
+- Vendor-level Stripe Connect onboarding
+- Platform fee calculation
+- Automatic fund distribution across vendors
 
 ### 5. Shared Domain Layer
 
@@ -415,7 +414,8 @@ src/
 
 - API enqueues jobs to Redis via `BullMQQueue` adapter
 - Standalone `backends/worker/` process consumes jobs via BullMQ Worker
-- Worker runs cron scheduler (croner) → enqueues periodic jobs (payment reconciliation hourly, low-stock alerts daily, stale order cleanup daily)
+- Worker can run as `consumer`, `scheduler`, or `all` via `WORKER_MODE`
+- Scheduler mode uses croner for periodic jobs (payment reconciliation hourly, low-stock alerts daily, stale order cleanup daily)
 - Low-stock alerts, stale-order cleanup, and payment reconciliation are executed as application-layer use cases with worker-side adapters
 - `InMemoryQueue` fallback when Redis is not configured (local dev without Docker)
 - Shared queue configuration in `packages/infrastructure/queue`

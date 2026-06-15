@@ -1,9 +1,28 @@
 import type { LowStockAlertSource, LowStockAlertStore } from '@ecomsaas/application/ports';
 import type { SupabaseClient } from '../database';
 
+type ProfileJoin =
+  | {
+      email: string | null;
+      full_name: string | null;
+      preferences: unknown;
+    }
+  | {
+      email: string | null;
+      full_name: string | null;
+      preferences: unknown;
+    }[]
+  | null;
+
 type VendorProfileJoin =
-  | { business_name: string | null }
-  | { business_name: string | null }[]
+  | {
+      business_name: string | null;
+      profiles?: ProfileJoin;
+    }
+  | {
+      business_name: string | null;
+      profiles?: ProfileJoin;
+    }[]
   | null;
 
 type StoreJoin =
@@ -37,6 +56,7 @@ type MutableLowStockAlertStore = {
   storeId: string;
   storeName: string;
   storeSlug: string;
+  alertsEnabled: boolean;
   recipientEmail?: string;
   recipientName?: string;
   vendorName?: string;
@@ -50,7 +70,7 @@ export class SupabaseLowStockAlertSource implements LowStockAlertSource {
     const { data, error } = await this.supabase
       .from('products')
       .select(
-        'id, name, slug, inventory, stores!inner(id, name, slug, email, is_active, vendor_profiles!inner(business_name))'
+        'id, name, slug, inventory, stores!inner(id, name, slug, email, is_active, vendor_profiles!inner(business_name, profiles!inner(email, full_name, preferences)))'
       )
       .eq('is_active', true)
       .not('inventory', 'is', null)
@@ -73,14 +93,19 @@ export class SupabaseLowStockAlertSource implements LowStockAlertSource {
         continue;
       }
 
-      const vendorName = getVendorName(store.vendor_profiles);
-      const recipientEmail = store.email?.trim() || undefined;
+      const vendorProfile = getVendorProfile(store.vendor_profiles);
+      const profile = getProfile(vendorProfile?.profiles);
+      const vendorName = vendorProfile?.business_name ?? undefined;
+      const recipientEmail = store.email?.trim() || profile?.email?.trim() || undefined;
+      const recipientName = profile?.full_name?.trim() || vendorName || store.name;
+      const alertsEnabled = getOperationalAlertsEnabled(profile?.preferences);
       const entry = byStore.get(store.id) ?? {
         storeId: store.id,
         storeName: store.name,
         storeSlug: store.slug,
+        alertsEnabled,
         recipientEmail,
-        recipientName: vendorName ?? store.name,
+        recipientName,
         vendorName,
         products: [],
       };
@@ -113,16 +138,38 @@ function getStore(value: StoreJoin) {
   return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
-function getVendorName(value: VendorProfileJoin | undefined): string | undefined {
+function getVendorProfile(value: VendorProfileJoin | undefined) {
   if (!value) {
     return undefined;
   }
 
   if (Array.isArray(value)) {
-    return value[0]?.business_name ?? undefined;
+    return value[0] ?? undefined;
   }
 
-  return value.business_name ?? undefined;
+  return value;
+}
+
+function getProfile(value: ProfileJoin | undefined) {
+  if (!value) {
+    return undefined;
+  }
+
+  if (Array.isArray(value)) {
+    return value[0] ?? undefined;
+  }
+
+  return value;
+}
+
+function getOperationalAlertsEnabled(preferences: unknown): boolean {
+  if (!preferences || typeof preferences !== 'object') {
+    return true;
+  }
+
+  const record = preferences as Record<string, unknown>;
+  const value = record['operationalAlerts'];
+  return typeof value === 'boolean' ? value : true;
 }
 
 function getLowStockInventory(

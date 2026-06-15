@@ -6,7 +6,11 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsx watch src/main.ts",
+    "dev:consumer": "WORKER_MODE=consumer tsx watch src/main.ts",
+    "dev:scheduler": "WORKER_MODE=scheduler tsx watch src/main.ts",
     "start": "node dist/main.js",
+    "start:consumer": "WORKER_MODE=consumer node dist/main.js",
+    "start:scheduler": "WORKER_MODE=scheduler node dist/main.js",
     "lint": "eslint src/",
     "type-check": "tsc --noEmit",
     "test": "vitest run"

@@ -21,6 +21,7 @@
 - `EmailSender` port in application layer, adapters in infrastructure
 - **Implemented:** `ResendEmailSender` (production) + `ConsoleEmailSender` (dev fallback)
 - **Templates:** Order confirmation, status update — pure functions with HTML escaping
+- **Reliability:** order emails and worker-driven operational emails use a durable notification-delivery store for cross-instance idempotency
 - **Async direction:** scalable deployments can keep BullMQ-backed email delivery; the low-cost demo deployment does not assume Redis-backed durability for the current cron-driven automation path
 - **Fallback:** Console sender when `RESEND_API_KEY` is not configured
 
@@ -30,16 +31,17 @@
 - Connects to the same Redis/BullMQ queue as the API
 - **Cron scheduler:** croner library drives periodic job enqueuing
 - **Schedules:** Payment reconciliation (hourly), low-stock alerts (daily @ 06:00 UTC), stale order cleanup (daily @ 03:00 UTC)
-- **Processors:** Runtime wiring is implemented; reconciliation, alerting, and cleanup business logic are the remaining follow-up slice
+- **Runtime modes:** `WORKER_MODE=consumer|scheduler|all` allows the worker package to run only the BullMQ consumer, only the in-process scheduler, or both
+- **Processors:** reconciliation, alerting, and cleanup all run real application-layer use cases
 - **Shutdown:** Graceful SIGTERM/SIGINT handling — stops crons, drains worker, closes queue
 - **Docker:** Dedicated Compose service with Redis health dependency
 - **Deployment direction:** the deployed demo path now uses Cloud Scheduler-triggered internal API jobs and drops Redis from `gcp/`; `gcp-scale/` keeps the worker plus Redis-backed queueing model
 
-### Payment Processing: **Stripe Connect**
+### Payment Processing: **Stripe PaymentIntents First**
 
-- Handles multi-vendor payment splitting
-- Platform fee management
-- Stripe bears custodianship burden
+- Current checkout uses Stripe PaymentIntents with webhook-driven confirmation
+- Payment events and webhook replays are persisted for durable idempotency
+- Stripe Connect onboarding and payout splitting remain deferred
 
 ### Subdomain Routing: **Next.js Middleware (Primary)**
 
@@ -127,10 +129,11 @@
 
 ### API JWT Validation Strategy (Supabase)
 
-- **Current**: Local JWT verification using `jose` library with Supabase JWKS.
+- **Current**: Local JWT verification using `jose` and `SUPABASE_JWT_SECRET`.
   Eliminates per-request network round-trip to Supabase Auth.
 - **Guard**: `SupabaseAuthGuard` extracts role from `app_metadata.role` in JWT payload.
 - **Future improvements**:
+  - Rotate to JWKS-based verification when the auth setup needs key discovery instead of a shared JWT secret.
   - Gateway/edge-level JWT validation for centralized auth enforcement.
   - Request-scoped auth context propagation to support strict RLS flows relying on `auth.uid()`.
 
@@ -145,10 +148,10 @@
 
 ### Backend Worker Architecture
 
-- Worker: Lightweight job submitter
-- API: Processes jobs with registered handlers
+- Worker: Dedicated BullMQ consumer and/or cron scheduler, depending on runtime mode
+- API: Produces user-triggered jobs and exposes authenticated internal automation endpoints for scheduler-driven flows
 - Shared queue configuration in packages
-- Alternative: API could handle both producing & consuming
+- Alternative: API could handle both producing & consuming, but the current split keeps queue concerns isolated
 
 ### Testing Strategy
 
@@ -238,5 +241,5 @@ packages/
 
 ---
 
-**Last Updated**: May 4, 2026  
-**Status**: Phase 7.4 In Progress — worker infrastructure landed; scheduled job business logic, MCP server, and Terraform remain pending
+**Last Updated**: June 8, 2026  
+**Status**: Phase 7.4 complete, 10.4 operational hardening complete, and 10.5 worker/runtime simplification still partially in progress

@@ -56,36 +56,36 @@ flowchart LR
 
 ### ✅ Complete
 
-| Phase                         | Description                                         | Highlights                                                                                                                                                                                                                          |
-| ----------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **0 — Foundation**            | Shared packages, domain models, infrastructure      | DDD entities (Store, Product, Order, Subscription), value objects (Money, Address), 280+ domain tests, shared validation (Zod), infrastructure adapters (cache, queue, storage, logger), shared UI library (shadcn + Tailwind)      |
-| **1 — API Foundation**        | NestJS API with Supabase auth & database            | Supabase JWT auth, RLS propagation, repository pattern, stores slug endpoint, e2e test framework                                                                                                                                    |
-| **2 — Core Backend**          | Full CRUD APIs for stores, products, users, vendors | Store management, product catalog, user/vendor management, search & filtering, S3 storage adapter, security hardening (CORS, Helmet, rate limiting)                                                                                 |
-| **3 — Frontend Auth**         | Supabase SSR auth for both frontends                | Login/register (vendor + storefront), session middleware, API client with token injection, shared UI components wired in                                                                                                            |
-| **4 — Vendor Dashboard**      | Full vendor management experience                   | 2-step onboarding wizard, dashboard with stats, product CRUD (create/edit/delete), store settings (general/contact/address), shared TagInput component                                                                              |
-| **5 — Marketplace**           | Storefront discovery and shopping                   | Store listing & detail pages, product catalog with search, product detail, multi-vendor cart with Zustand                                                                                                                           |
-| **6 — Orders & Payments**     | Checkout flow with Stripe                           | Multi-step checkout (review → shipping → payment), Stripe PaymentIntent integration, order placement & confirmation via webhooks, order management API, atomic order persistence                                                    |
-| **7.0 — Package Audit**       | Dependency and build health                         | Audit all workspace packages, fix version mismatches, ensure clean builds                                                                                                                                                           |
-| **7.1 — Code Quality**        | Standards compliance and hardening                  | OwnershipVerifier extraction, payment provider abstraction (web3 prep), durable webhook idempotency, atomic stock reservation, shared `@ecomsaas/api-client`, onboarding API routing, security hardening, config hygiene            |
-| **7.2 — Redis + BullMQ**      | Production queue/cache infrastructure               | RedisCache (ioredis) + BullMQQueue adapters, Docker Compose with Redis, Bull Board admin UI with Basic Auth, health check with Redis status, graceful in-memory fallback                                                            |
-| **7.3 — Email Notifications** | Email infrastructure & notifications                | EmailSender port, Resend + Console adapters, HTML templates (order confirmation, status update), BullMQ job handlers with per-process dedup safeguards, EmailModule with graceful fallback                                          |
-| **7.4 — Background Worker**   | Worker process and scheduled job plumbing           | Standalone Node.js worker, BullMQ consumers, croner-based scheduler, graceful shutdown, Docker Compose service, and all three scheduled processors now run end-to-end through application-layer use cases with worker-side adapters |
+| Phase                         | Description                                         | Highlights                                                                                                                                                                                                                       |
+| ----------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **0 — Foundation**            | Shared packages, domain models, infrastructure      | DDD entities (Store, Product, Order, Subscription), value objects (Money, Address), 280+ domain tests, shared validation (Zod), infrastructure adapters (cache, queue, storage, logger), shared UI library (shadcn + Tailwind)   |
+| **1 — API Foundation**        | NestJS API with Supabase auth & database            | Supabase JWT auth, repository pattern, service-role Supabase access, stores slug endpoint, e2e test framework                                                                                                                    |
+| **2 — Core Backend**          | Full CRUD APIs for stores, products, users, vendors | Store management, product catalog, user/vendor management, search & filtering, S3 storage adapter, security hardening (CORS, Helmet, rate limiting)                                                                              |
+| **3 — Frontend Auth**         | Supabase SSR auth for both frontends                | Login/register (vendor + storefront), session middleware, API client with token injection, shared UI components wired in                                                                                                         |
+| **4 — Vendor Dashboard**      | Full vendor management experience                   | 2-step onboarding wizard, dashboard with stats, product CRUD (create/edit/delete), store settings (general/contact/address), shared TagInput component                                                                           |
+| **5 — Marketplace**           | Storefront discovery and shopping                   | Store listing & detail pages, product catalog with search, product detail, multi-vendor cart with Zustand                                                                                                                        |
+| **6 — Orders & Payments**     | Checkout flow with Stripe                           | Multi-step checkout (review → shipping → payment), Stripe PaymentIntent integration, order placement & confirmation via webhooks, order management API, atomic order persistence                                                 |
+| **7.0 — Package Audit**       | Dependency and build health                         | Audit all workspace packages, fix version mismatches, ensure clean builds                                                                                                                                                        |
+| **7.1 — Code Quality**        | Standards compliance and hardening                  | OwnershipVerifier extraction, payment provider abstraction (web3 prep), durable webhook idempotency, atomic stock reservation, shared `@ecomsaas/api-client`, onboarding API routing, security hardening, config hygiene         |
+| **7.2 — Redis + BullMQ**      | Production queue/cache infrastructure               | RedisCache (ioredis) + BullMQQueue adapters, Docker Compose with Redis, Bull Board admin UI with Basic Auth, health check with Redis status, graceful in-memory fallback                                                         |
+| **7.3 — Email Notifications** | Email infrastructure & notifications                | EmailSender port, Resend + Console adapters, HTML templates (order confirmation, status update), BullMQ job handlers, durable notification-delivery idempotency, EmailModule with graceful fallback                              |
+| **7.4 — Background Worker**   | Worker process and scheduled job plumbing           | Standalone Node.js worker, BullMQ consumers, explicit `consumer`/`scheduler` runtime modes, graceful shutdown, Docker Compose service, and all three scheduled processors now run end-to-end through application-layer use cases |
 
 ### 🔜 Selected Next Priorities
 
 These are the next highest-value roadmap slices for the portfolio narrative. They are priority-based, not listed in strict phase-number order. See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the full phased sequence, including Phases 9 and 10.
 
-| Phase                            | Description                                                                                         |
-| -------------------------------- | --------------------------------------------------------------------------------------------------- |
-| **10.4 — Operational Hardening** | Add vendor notification preferences and durable idempotency for worker-generated operational alerts |
-| **8 — AI Vendor Copilot**        | Safe tool-driven assistant for store management, drafting, and approved actions                     |
-| **11.1 — New Relic Foundation**  | Parallel track: core traces, browser monitoring, worker instrumentation, and operator dashboards    |
+| Phase                               | Description                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **10.5 — Low-Idle Worker Redesign** | Finish the worker split and keep the BullMQ consumer optional by environment                     |
+| **8 — AI Vendor Copilot**           | Safe tool-driven assistant for store management, drafting, and approved actions                  |
+| **11.1 — New Relic Foundation**     | Parallel track: core traces, browser monitoring, worker instrumentation, and operator dashboards |
 
 ## 🚧 Current Limitations / Next Steps
 
-- Background worker infrastructure and the three scheduled processors are implemented, but operational alert controls still need vendor preferences and durable cross-instance idempotency.
+- Background worker automation is implemented, but deployment/runtime validation is still thinner than the code and Terraform shape suggest.
 - The AI vendor copilot, analytics flows, and observability expansion are planned roadmap items rather than finished product surfaces.
-- Infrastructure automation exists as early scaffolding and still needs deeper deployment, environment, and production-operations maturity.
+- Infrastructure automation exists for both low-cost and scale-oriented GCP reference paths, but it still needs deeper deployment proof, environment hardening, and production-operations maturity.
 - The platform is suitable for portfolio review and architectural discussion, but it is not yet represented as production-audited software.
 
 ## 🏗️ Architecture
@@ -116,7 +116,7 @@ ecomsaas/
 ├── docs/              # Architecture, planning, and setup docs
 ├── scripts/           # Build and utility scripts
 ├── test/              # Shared test assets/helpers
-└── infra/             # Reserved for future IaC work; currently empty
+└── infra/             # Docker, scripts, and Terraform reference deployments/modules
 ```
 
 ## 🚀 Getting Started

@@ -27,13 +27,15 @@ Implemented workspaces:
 - `clients/vendor`
 - `backends/worker` (standalone Node.js background worker)
 - `blockchain/contracts` (Foundry scaffold)
+- `infra/terraform` (GCP demo + scale reference deployments and shared modules)
+- `infra/docker`
+- `infra/scripts`
 
 Planned but not yet created:
 
 - `packages/utils`
 - `packages/config`
 - `backends/mcp`
-- Terraform modules under `infra/terraform`
 
 Do not add imports from planned packages unless the task explicitly creates them.
 

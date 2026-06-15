@@ -1,10 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ProcessLowStockAlerts } from './ProcessLowStockAlerts';
-import type { LowStockAlertNotifier, LowStockAlertSource } from '../../ports';
+import type {
+  LowStockAlertNotifier,
+  LowStockAlertSource,
+  NotificationDeliveryStore,
+} from '../../ports';
 
 describe('ProcessLowStockAlerts', () => {
   let alertSource: LowStockAlertSource;
   let alertNotifier: LowStockAlertNotifier;
+  let deliveryStore: NotificationDeliveryStore;
   let useCase: ProcessLowStockAlerts;
 
   beforeEach(() => {
@@ -16,7 +21,13 @@ describe('ProcessLowStockAlerts', () => {
       sendLowStockAlert: vi.fn(),
     };
 
-    useCase = new ProcessLowStockAlerts(alertSource, alertNotifier);
+    deliveryStore = {
+      claim: vi.fn().mockResolvedValue(true),
+      markDelivered: vi.fn().mockResolvedValue(undefined),
+      markFailed: vi.fn().mockResolvedValue(undefined),
+    };
+
+    useCase = new ProcessLowStockAlerts(alertSource, alertNotifier, deliveryStore);
   });
 
   it('sends one alert per store with a recipient email', async () => {
@@ -25,6 +36,7 @@ describe('ProcessLowStockAlerts', () => {
         storeId: 'store-1',
         storeName: 'Northwind',
         storeSlug: 'northwind',
+        alertsEnabled: true,
         recipientEmail: 'owner@northwind.test',
         vendorName: 'Northwind Vendor',
         products: [
@@ -41,6 +53,7 @@ describe('ProcessLowStockAlerts', () => {
         storeId: 'store-2',
         storeName: 'Southwind',
         storeSlug: 'southwind',
+        alertsEnabled: true,
         recipientEmail: 'owner@southwind.test',
         recipientName: 'Jamie',
         vendorName: 'Southwind Vendor',
@@ -75,6 +88,8 @@ describe('ProcessLowStockAlerts', () => {
       productsFlagged: 3,
     });
     expect(alertNotifier.sendLowStockAlert).toHaveBeenCalledTimes(2);
+    expect(deliveryStore.claim).toHaveBeenCalledTimes(2);
+    expect(deliveryStore.markDelivered).toHaveBeenCalledTimes(2);
     expect(alertNotifier.sendLowStockAlert).toHaveBeenCalledWith(
       expect.objectContaining({
         storeId: 'store-1',
@@ -89,6 +104,7 @@ describe('ProcessLowStockAlerts', () => {
         storeId: 'store-1',
         storeName: 'Northwind',
         storeSlug: 'northwind',
+        alertsEnabled: true,
         products: [
           {
             productId: 'prod-1',
@@ -113,5 +129,112 @@ describe('ProcessLowStockAlerts', () => {
       productsFlagged: 1,
     });
     expect(alertNotifier.sendLowStockAlert).not.toHaveBeenCalled();
+  });
+
+  it('skips stores when operational alerts are disabled', async () => {
+    vi.mocked(alertSource.findStoresNeedingAlerts).mockResolvedValue([
+      {
+        storeId: 'store-1',
+        storeName: 'Northwind',
+        storeSlug: 'northwind',
+        alertsEnabled: false,
+        recipientEmail: 'owner@northwind.test',
+        products: [
+          {
+            productId: 'prod-1',
+            productName: 'Coffee Beans',
+            productSlug: 'coffee-beans',
+            quantity: 3,
+            threshold: 5,
+          },
+        ],
+      },
+    ]);
+
+    const result = await useCase.execute({
+      triggeredAt: '2026-05-09T00:00:00.000Z',
+      threshold: 5,
+    });
+
+    expect(result).toEqual({
+      storesEvaluated: 1,
+      alertsSent: 0,
+      storesSkipped: 1,
+      productsFlagged: 1,
+    });
+    expect(deliveryStore.claim).not.toHaveBeenCalled();
+    expect(alertNotifier.sendLowStockAlert).not.toHaveBeenCalled();
+  });
+
+  it('skips duplicate deliveries claimed by another instance', async () => {
+    vi.mocked(alertSource.findStoresNeedingAlerts).mockResolvedValue([
+      {
+        storeId: 'store-1',
+        storeName: 'Northwind',
+        storeSlug: 'northwind',
+        alertsEnabled: true,
+        recipientEmail: 'owner@northwind.test',
+        products: [
+          {
+            productId: 'prod-1',
+            productName: 'Coffee Beans',
+            productSlug: 'coffee-beans',
+            quantity: 3,
+            threshold: 5,
+          },
+        ],
+      },
+    ]);
+    vi.mocked(deliveryStore.claim).mockResolvedValue(false);
+
+    const result = await useCase.execute({
+      triggeredAt: '2026-05-09T06:00:00.000Z',
+      threshold: 5,
+    });
+
+    expect(result).toEqual({
+      storesEvaluated: 1,
+      alertsSent: 0,
+      storesSkipped: 1,
+      productsFlagged: 1,
+    });
+    expect(alertNotifier.sendLowStockAlert).not.toHaveBeenCalled();
+    expect(deliveryStore.markDelivered).not.toHaveBeenCalled();
+  });
+
+  it('marks the delivery as failed when sending throws', async () => {
+    vi.mocked(alertSource.findStoresNeedingAlerts).mockResolvedValue([
+      {
+        storeId: 'store-1',
+        storeName: 'Northwind',
+        storeSlug: 'northwind',
+        alertsEnabled: true,
+        recipientEmail: 'owner@northwind.test',
+        products: [
+          {
+            productId: 'prod-1',
+            productName: 'Coffee Beans',
+            productSlug: 'coffee-beans',
+            quantity: 3,
+            threshold: 5,
+          },
+        ],
+      },
+    ]);
+    vi.mocked(alertNotifier.sendLowStockAlert).mockRejectedValue(new Error('mailer down'));
+
+    await expect(
+      useCase.execute({
+        triggeredAt: '2026-05-09T06:00:00.000Z',
+        threshold: 5,
+      })
+    ).rejects.toThrow('mailer down');
+
+    expect(deliveryStore.markFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: 'email.low-stock-alert',
+        errorMessage: 'mailer down',
+      })
+    );
   });
 });

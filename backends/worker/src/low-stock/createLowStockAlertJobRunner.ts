@@ -1,6 +1,7 @@
 import { ProcessLowStockAlerts } from '@ecomsaas/application/use-cases';
 import {
   EmailLowStockAlertNotifier,
+  SupabaseNotificationDeliveryStore,
   SupabaseLowStockAlertSource,
 } from '@ecomsaas/infrastructure/automation';
 import { createSupabaseClient } from '@ecomsaas/infrastructure/database';
@@ -41,6 +42,7 @@ export function createLowStockAlertJobRunner(
 
   return new ProcessLowStockAlerts(
     new SupabaseLowStockAlertSource(supabase),
-    new EmailLowStockAlertNotifier(sender)
+    new EmailLowStockAlertNotifier(sender),
+    new SupabaseNotificationDeliveryStore(supabase)
   );
 }

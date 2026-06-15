@@ -1,6 +1,7 @@
 import type {
   LowStockAlertNotifier,
   LowStockAlertSource,
+  NotificationDeliveryStore,
   SendLowStockAlertInput,
 } from '../../ports';
 
@@ -23,7 +24,8 @@ export interface ProcessLowStockAlertsResult {
 export class ProcessLowStockAlerts {
   constructor(
     private readonly alertSource: LowStockAlertSource,
-    private readonly alertNotifier: LowStockAlertNotifier
+    private readonly alertNotifier: LowStockAlertNotifier,
+    private readonly deliveryStore: NotificationDeliveryStore
   ) {}
 
   async execute(input: ProcessLowStockAlertsInput): Promise<ProcessLowStockAlertsResult> {
@@ -36,7 +38,29 @@ export class ProcessLowStockAlerts {
     for (const store of stores) {
       productsFlagged += store.products.length;
 
-      if (!store.recipientEmail) {
+      if (!store.alertsEnabled || !store.recipientEmail) {
+        storesSkipped += 1;
+        continue;
+      }
+
+      const idempotencyKey = buildLowStockAlertIdempotencyKey(
+        store.storeId,
+        input.triggeredAt,
+        input.threshold
+      );
+      const channel = 'email.low-stock-alert';
+      const claimed = await this.deliveryStore.claim({
+        channel,
+        idempotencyKey,
+        leaseSeconds: 900,
+        metadata: {
+          storeId: store.storeId,
+          threshold: input.threshold,
+          triggeredAt: input.triggeredAt,
+        },
+      });
+
+      if (!claimed) {
         storesSkipped += 1;
         continue;
       }
@@ -53,7 +77,18 @@ export class ProcessLowStockAlerts {
         products: store.products,
       };
 
-      await this.alertNotifier.sendLowStockAlert(notification);
+      try {
+        await this.alertNotifier.sendLowStockAlert(notification);
+        await this.deliveryStore.markDelivered({ channel, idempotencyKey });
+      } catch (error) {
+        await this.deliveryStore.markFailed({
+          channel,
+          idempotencyKey,
+          errorMessage: toErrorMessage(error),
+        });
+        throw error;
+      }
+
       alertsSent += 1;
     }
 
@@ -64,4 +99,20 @@ export class ProcessLowStockAlerts {
       productsFlagged,
     };
   }
+}
+
+function buildLowStockAlertIdempotencyKey(
+  storeId: string,
+  triggeredAt: string,
+  threshold: number
+): string {
+  const parsed = new Date(triggeredAt);
+  const dayBucket = Number.isNaN(parsed.valueOf())
+    ? triggeredAt.slice(0, 10)
+    : parsed.toISOString().slice(0, 10);
+  return `low-stock:${storeId}:${dayBucket}:${threshold}`;
+}
+
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

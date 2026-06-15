@@ -10,6 +10,7 @@ export interface LowStockAlertStore {
   readonly storeId: string;
   readonly storeName: string;
   readonly storeSlug: string;
+  readonly alertsEnabled: boolean;
   readonly recipientEmail?: string;
   readonly recipientName?: string;
   readonly vendorName?: string;

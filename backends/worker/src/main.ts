@@ -35,6 +35,7 @@ async function main(): Promise<void> {
     redis: `${config.redis.host}:${config.redis.port}`,
     queue: config.queueName,
     env: config.nodeEnv,
+    mode: config.runtimeMode,
     paymentReconciliationEnabled: Boolean(config.supabase && config.stripe),
     lowStockAlertsEnabled: Boolean(config.supabase),
   });
@@ -65,20 +66,24 @@ async function main(): Promise<void> {
     staleOrderCleanup,
   };
 
-  // 6. Register job processors
-  queue.process<PaymentReconciliationData>(WORKER_JOBS.PAYMENT_RECONCILIATION, async (job) =>
-    processPaymentReconciliation(job, deps)
-  );
+  // 6. Register job processors only when the runtime should consume jobs.
+  if (config.consumer.enabled) {
+    queue.process<PaymentReconciliationData>(WORKER_JOBS.PAYMENT_RECONCILIATION, async (job) =>
+      processPaymentReconciliation(job, deps)
+    );
 
-  queue.process<LowStockAlertData>(WORKER_JOBS.LOW_STOCK_ALERTS, async (job) =>
-    processLowStockAlerts(job, deps)
-  );
+    queue.process<LowStockAlertData>(WORKER_JOBS.LOW_STOCK_ALERTS, async (job) =>
+      processLowStockAlerts(job, deps)
+    );
 
-  queue.process<StaleOrderCleanupData>(WORKER_JOBS.STALE_ORDER_CLEANUP, async (job) =>
-    processStaleOrderCleanup(job, deps)
-  );
+    queue.process<StaleOrderCleanupData>(WORKER_JOBS.STALE_ORDER_CLEANUP, async (job) =>
+      processStaleOrderCleanup(job, deps)
+    );
 
-  logger.info('Job processors registered');
+    logger.info('Job processors registered');
+  } else {
+    logger.info('Job processors disabled for scheduler-only runtime');
+  }
 
   // 7. Optionally start in-process cron scheduler.
   // In production, Cloud Scheduler is the single source of truth and triggers
@@ -89,7 +94,7 @@ async function main(): Promise<void> {
     stopCrons = startScheduler(deps);
     logger.info('In-process cron scheduler started');
   } else {
-    logger.info('In-process cron scheduler disabled (SCHEDULER_ENABLED is not set)');
+    logger.info('In-process cron scheduler disabled for this runtime mode');
   }
 
   // 8. Graceful shutdown
@@ -116,7 +121,7 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 
-  logger.info('Worker ready — processing jobs');
+  logger.info('Worker ready');
 }
 
 main().catch((error) => {

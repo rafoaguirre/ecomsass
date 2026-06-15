@@ -1,6 +1,8 @@
 import { parseRedisUrl, parseRedisPort } from '@ecomsaas/infrastructure/cache';
 import type { RedisConnectionConfig } from '@ecomsaas/infrastructure/cache';
 
+export type WorkerMode = 'consumer' | 'scheduler' | 'all';
+
 /**
  * Worker configuration resolved from environment variables.
  */
@@ -27,7 +29,13 @@ export interface WorkerConfig {
     fromEmail: string;
     fromName: string;
   };
-  /** In-process cron scheduler. Off by default; Cloud Scheduler is the source of truth. */
+  /** Runtime composition mode for the worker package. */
+  runtimeMode: WorkerMode;
+  /** Dedicated consumer runtime; enabled by default. */
+  consumer: {
+    enabled: boolean;
+  };
+  /** In-process cron scheduler. Off by default unless explicitly enabled. */
   scheduler: {
     enabled: boolean;
   };
@@ -53,6 +61,7 @@ export const OPTIONAL_PRELOAD_KEYS = [
   'RESEND_API_KEY',
   'EMAIL_FROM',
   'EMAIL_FROM_NAME',
+  'WORKER_MODE',
   'SCHEDULER_ENABLED',
 ] as const;
 
@@ -94,6 +103,10 @@ export function resolveConfig(): WorkerConfig {
       : null;
 
   const stripe = stripeSecretKey ? { secretKey: stripeSecretKey } : null;
+  const runtimeMode = parseWorkerMode(
+    process.env['WORKER_MODE'],
+    parseBoolean(process.env['SCHEDULER_ENABLED'], false) ? 'all' : 'consumer'
+  );
 
   return {
     redis,
@@ -107,8 +120,12 @@ export function resolveConfig(): WorkerConfig {
       fromEmail: process.env['EMAIL_FROM'] ?? 'noreply@ecomsaas.dev',
       fromName: process.env['EMAIL_FROM_NAME'] ?? 'EcomSaaS',
     },
+    runtimeMode,
+    consumer: {
+      enabled: runtimeMode !== 'scheduler',
+    },
     scheduler: {
-      enabled: parseBoolean(process.env['SCHEDULER_ENABLED'], false),
+      enabled: runtimeMode !== 'consumer',
     },
   };
 }
@@ -125,4 +142,19 @@ function parseBase64Certificate(raw: string | undefined): string | undefined {
   const trimmed = raw?.trim();
   if (!trimmed) return undefined;
   return Buffer.from(trimmed, 'base64').toString('utf8');
+}
+
+function parseWorkerMode(raw: string | undefined, fallback: WorkerMode): WorkerMode {
+  if (!raw) {
+    return fallback;
+  }
+
+  switch (raw) {
+    case 'consumer':
+    case 'scheduler':
+    case 'all':
+      return raw;
+    default:
+      return fallback;
+  }
 }

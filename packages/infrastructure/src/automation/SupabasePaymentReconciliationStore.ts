@@ -5,6 +5,8 @@ import type {
 import { OrderStatus, PaymentStatus, type OrderModel, type Payment } from '@ecomsaas/domain';
 import {
   type PersistedOrderRow,
+  isDuplicateProviderEventError,
+  serializePaymentForInsert,
   serializeOrderForSave,
   type SupabaseClient,
   toOrderModel,
@@ -72,21 +74,15 @@ export class SupabasePaymentReconciliationStore implements PaymentReconciliation
   }
 
   async recordPayment(payment: Payment): Promise<void> {
-    const { error } = await this.supabase.from('payments').insert({
-      id: payment.id,
-      order_id: payment.orderId,
-      store_id: payment.storeId,
-      provider: payment.provider,
-      provider_payment_id: payment.providerPaymentId ?? null,
-      provider_event_id: payment.providerEventId ?? null,
-      method: payment.method,
-      status: payment.status,
-      amount: payment.amount.amount.toString(),
-      currency: payment.amount.currency,
-      metadata: payment.metadata,
-    });
+    const { error } = await this.supabase
+      .from('payments')
+      .insert(serializePaymentForInsert(payment));
 
     if (error) {
+      if (isDuplicateProviderEventError(payment, error)) {
+        return;
+      }
+
       throw new Error(`Failed to record reconciled payment: ${error.message}`);
     }
   }

@@ -1,11 +1,19 @@
 import { Global, Module, Logger, Inject, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type {
+  EmailSender,
+  EmailMessage,
+  NotificationDeliveryStore,
+} from '@ecomsaas/application/ports';
+import { SupabaseNotificationDeliveryStore } from '@ecomsaas/infrastructure/automation';
+import type { SupabaseClient } from '@ecomsaas/infrastructure/database';
 import { createEmailSender, emailTemplates } from '@ecomsaas/infrastructure/email';
-import type { EmailSender, EmailMessage } from '@ecomsaas/application/ports';
 import type { Queue } from '@ecomsaas/infrastructure/queue';
+import { SUPABASE_CLIENT } from '../database';
 import { JOB_QUEUE } from '../redis';
 
 export const EMAIL_SENDER = Symbol('EMAIL_SENDER');
+export const NOTIFICATION_DELIVERY_STORE = Symbol('NOTIFICATION_DELIVERY_STORE');
 
 /** Job names for email-related background work. */
 export const EMAIL_JOBS = {
@@ -64,34 +72,25 @@ const logger = new Logger('EmailModule');
       },
       inject: [ConfigService],
     },
+    {
+      provide: NOTIFICATION_DELIVERY_STORE,
+      useFactory: (supabase: SupabaseClient): NotificationDeliveryStore =>
+        new SupabaseNotificationDeliveryStore(supabase),
+      inject: [SUPABASE_CLIENT],
+    },
   ],
-  exports: [EMAIL_SENDER],
+  exports: [EMAIL_SENDER, NOTIFICATION_DELIVERY_STORE],
 })
 export class EmailModule implements OnModuleInit {
-  /**
-   * Track sent idempotency keys per instance (in-memory; replace with Redis SET for durable cross-instance dedup).
-   * Capped to prevent unbounded memory growth — oldest entries evicted when limit is reached.
-   */
-  private static readonly MAX_PROCESSED_KEYS = 10_000;
-  private readonly processedKeys = new Set<string>();
-
   constructor(
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
-    @Inject(JOB_QUEUE) private readonly queue: Queue
+    @Inject(JOB_QUEUE) private readonly queue: Queue,
+    @Inject(NOTIFICATION_DELIVERY_STORE)
+    private readonly deliveryStore: NotificationDeliveryStore
   ) {}
 
   async onModuleInit(): Promise<void> {
     this.registerJobHandlers();
-  }
-
-  /** Add a key, evicting the oldest entry if the cap is reached. */
-  private trackKey(key: string): void {
-    if (this.processedKeys.size >= EmailModule.MAX_PROCESSED_KEYS) {
-      // Set iterates in insertion order — delete the oldest entry
-      const oldest = this.processedKeys.values().next().value as string;
-      this.processedKeys.delete(oldest);
-    }
-    this.processedKeys.add(key);
   }
 
   private registerJobHandlers(): void {
@@ -103,64 +102,119 @@ export class EmailModule implements OnModuleInit {
 
     // Order confirmation handler
     this.queue.process<OrderConfirmationJobData>(EMAIL_JOBS.ORDER_CONFIRMATION, async (job) => {
-      if (this.processedKeys.has(job.data.idempotencyKey)) {
-        logger.log(`Skipping duplicate order confirmation: ${job.data.idempotencyKey}`);
-        return;
-      }
+      await this.sendIdempotentEmail({
+        channel: 'email.order-confirmation',
+        idempotencyKey: job.data.idempotencyKey,
+        metadata: {
+          orderRef: job.data.orderRef,
+          recipientEmail: job.data.customerEmail,
+        },
+        onDuplicate: () =>
+          logger.log(`Skipping duplicate order confirmation: ${job.data.idempotencyKey}`),
+        onSuccess: () =>
+          logger.log(`Order confirmation sent: ${job.data.orderRef} → ${job.data.customerEmail}`),
+        send: async () => {
+          const html = emailTemplates.orderConfirmation({
+            customerName: job.data.customerName,
+            orderRef: job.data.orderRef,
+            totalFormatted: job.data.totalFormatted,
+            items: job.data.items,
+            orderUrl: job.data.orderUrl,
+          });
 
-      const html = emailTemplates.orderConfirmation({
-        customerName: job.data.customerName,
-        orderRef: job.data.orderRef,
-        totalFormatted: job.data.totalFormatted,
-        items: job.data.items,
-        orderUrl: job.data.orderUrl,
+          await this.emailSender.send({
+            to: { email: job.data.customerEmail, name: job.data.customerName },
+            subject: `Order Confirmed — ${job.data.orderRef}`,
+            html,
+            tags: ['order-confirmation', 'transactional'],
+          });
+        },
       });
-
-      await this.emailSender.send({
-        to: { email: job.data.customerEmail, name: job.data.customerName },
-        subject: `Order Confirmed — ${job.data.orderRef}`,
-        html,
-        tags: ['order-confirmation', 'transactional'],
-      });
-
-      this.trackKey(job.data.idempotencyKey);
-      logger.log(`Order confirmation sent: ${job.data.orderRef} → ${job.data.customerEmail}`);
     });
 
     // Order status update handler
     this.queue.process<OrderStatusUpdateJobData>(EMAIL_JOBS.ORDER_STATUS_UPDATE, async (job) => {
-      if (this.processedKeys.has(job.data.idempotencyKey)) {
-        logger.log(`Skipping duplicate status update: ${job.data.idempotencyKey}`);
-        return;
-      }
+      await this.sendIdempotentEmail({
+        channel: 'email.order-status-update',
+        idempotencyKey: job.data.idempotencyKey,
+        metadata: {
+          orderRef: job.data.orderRef,
+          recipientEmail: job.data.customerEmail,
+          nextStatus: job.data.newStatus,
+        },
+        onDuplicate: () =>
+          logger.log(`Skipping duplicate status update: ${job.data.idempotencyKey}`),
+        onSuccess: () =>
+          logger.log(
+            `Order status email sent: ${job.data.orderRef} (${job.data.newStatus}) → ${job.data.customerEmail}`
+          ),
+        send: async () => {
+          const html = emailTemplates.orderStatusUpdate({
+            customerName: job.data.customerName,
+            orderRef: job.data.orderRef,
+            previousStatus: job.data.previousStatus,
+            newStatus: job.data.newStatus,
+            message: job.data.message,
+            orderUrl: job.data.orderUrl,
+          });
 
-      const html = emailTemplates.orderStatusUpdate({
-        customerName: job.data.customerName,
-        orderRef: job.data.orderRef,
-        previousStatus: job.data.previousStatus,
-        newStatus: job.data.newStatus,
-        message: job.data.message,
-        orderUrl: job.data.orderUrl,
+          await this.emailSender.send({
+            to: { email: job.data.customerEmail, name: job.data.customerName },
+            subject: `Order ${job.data.orderRef} — ${job.data.newStatus}`,
+            html,
+            tags: ['order-status-update', 'transactional'],
+          });
+        },
       });
-
-      await this.emailSender.send({
-        to: { email: job.data.customerEmail, name: job.data.customerName },
-        subject: `Order ${job.data.orderRef} — ${job.data.newStatus}`,
-        html,
-        tags: ['order-status-update', 'transactional'],
-      });
-
-      this.trackKey(job.data.idempotencyKey);
-      logger.log(
-        `Order status email sent: ${job.data.orderRef} (${job.data.newStatus}) → ${job.data.customerEmail}`
-      );
     });
 
     logger.log('Email job handlers registered');
+  }
+
+  private async sendIdempotentEmail(input: {
+    channel: string;
+    idempotencyKey: string;
+    metadata?: Record<string, unknown>;
+    onDuplicate: () => void;
+    onSuccess: () => void;
+    send: () => Promise<void>;
+  }): Promise<void> {
+    const claimed = await this.deliveryStore.claim({
+      channel: input.channel,
+      idempotencyKey: input.idempotencyKey,
+      leaseSeconds: 300,
+      metadata: input.metadata,
+    });
+
+    if (!claimed) {
+      input.onDuplicate();
+      return;
+    }
+
+    try {
+      await input.send();
+      await this.deliveryStore.markDelivered({
+        channel: input.channel,
+        idempotencyKey: input.idempotencyKey,
+      });
+      input.onSuccess();
+    } catch (error) {
+      await this.deliveryStore.markFailed({
+        channel: input.channel,
+        idempotencyKey: input.idempotencyKey,
+        errorMessage: toErrorMessage(error),
+        metadata: input.metadata,
+      });
+      throw error;
+    }
   }
 }
 
 function formatTo(msg: EmailMessage): string {
   const to = Array.isArray(msg.to) ? msg.to : [msg.to];
   return to.map((r) => r.email).join(', ');
+}
+
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

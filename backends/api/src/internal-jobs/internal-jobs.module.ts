@@ -6,7 +6,7 @@ import {
   ProcessPaymentReconciliation,
   ProcessStaleOrderCleanup,
 } from '@ecomsaas/application/use-cases';
-import type { EmailSender } from '@ecomsaas/application/ports';
+import type { EmailSender, NotificationDeliveryStore } from '@ecomsaas/application/ports';
 import { createIdGenerator } from '@ecomsaas/infrastructure/id-generator';
 import type { SupabaseClient } from '@ecomsaas/infrastructure/database';
 import {
@@ -17,7 +17,7 @@ import {
   SupabaseStaleOrderCleanupStore,
 } from '@ecomsaas/infrastructure/automation';
 import { SUPABASE_CLIENT } from '../database';
-import { EMAIL_SENDER } from '../email';
+import { EMAIL_SENDER, NOTIFICATION_DELIVERY_STORE } from '../email';
 import { AutomationInvokerGuard } from './automation-invoker.guard';
 import { InternalJobsController } from './internal-jobs.controller';
 
@@ -40,13 +40,18 @@ import { InternalJobsController } from './internal-jobs.controller';
     },
     {
       provide: ProcessLowStockAlerts,
-      useFactory: (supabase: SupabaseClient, emailSender: EmailSender) => {
+      useFactory: (
+        supabase: SupabaseClient,
+        emailSender: EmailSender,
+        deliveryStore: NotificationDeliveryStore
+      ) => {
         return new ProcessLowStockAlerts(
           new SupabaseLowStockAlertSource(supabase),
-          new EmailLowStockAlertNotifier(emailSender)
+          new EmailLowStockAlertNotifier(emailSender),
+          deliveryStore
         );
       },
-      inject: [SUPABASE_CLIENT, EMAIL_SENDER],
+      inject: [SUPABASE_CLIENT, EMAIL_SENDER, NOTIFICATION_DELIVERY_STORE],
     },
     {
       provide: ProcessStaleOrderCleanup,

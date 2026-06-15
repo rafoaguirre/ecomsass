@@ -22,18 +22,28 @@ function createMockQueue() {
   };
 }
 
+function createMockDeliveryStore() {
+  return {
+    claim: vi.fn().mockResolvedValue(true),
+    markDelivered: vi.fn().mockResolvedValue(undefined),
+    markFailed: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
 // Import after mocks
 import { EmailModule, EMAIL_JOBS } from './email.module';
 
 describe('EmailModule', () => {
   let emailSender: ReturnType<typeof createMockEmailSender>;
   let queue: ReturnType<typeof createMockQueue>;
+  let deliveryStore: ReturnType<typeof createMockDeliveryStore>;
   let emailModule: EmailModule;
 
   beforeEach(() => {
     emailSender = createMockEmailSender();
     queue = createMockQueue();
-    emailModule = new EmailModule(emailSender as any, queue as any);
+    deliveryStore = createMockDeliveryStore();
+    emailModule = new EmailModule(emailSender as any, queue as any, deliveryStore as any);
   });
 
   it('should register all email job handlers on init', async () => {
@@ -93,6 +103,19 @@ describe('EmailModule', () => {
     expect(sentMsg.html).toContain('Order Confirmed');
     expect(sentMsg.to).toEqual({ email: 'buyer@example.com', name: 'Jane' });
     expect(sentMsg.tags).toContain('order-confirmation');
+    expect(deliveryStore.claim).toHaveBeenCalledWith({
+      channel: 'email.order-confirmation',
+      idempotencyKey: 'order-confirm-ORD-123',
+      leaseSeconds: 300,
+      metadata: {
+        orderRef: 'ORD-123',
+        recipientEmail: 'buyer@example.com',
+      },
+    });
+    expect(deliveryStore.markDelivered).toHaveBeenCalledWith({
+      channel: 'email.order-confirmation',
+      idempotencyKey: 'order-confirm-ORD-123',
+    });
   });
 
   it('should skip duplicate order confirmation (idempotency)', async () => {
@@ -114,6 +137,8 @@ describe('EmailModule', () => {
       timestamp: Date.now(),
     };
 
+    deliveryStore.claim.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
     // First call should send
     await handler(job);
     expect(emailSender.send).toHaveBeenCalledTimes(1);
@@ -121,6 +146,7 @@ describe('EmailModule', () => {
     // Second call with same key should be skipped
     await handler(job);
     expect(emailSender.send).toHaveBeenCalledTimes(1);
+    expect(deliveryStore.markDelivered).toHaveBeenCalledTimes(1);
   });
 
   it('should send order status update email', async () => {
@@ -149,6 +175,20 @@ describe('EmailModule', () => {
     expect(sentMsg.html).toContain('Order Update');
     expect(sentMsg.html).toContain('Shipped');
     expect(sentMsg.tags).toContain('order-status-update');
+    expect(deliveryStore.claim).toHaveBeenCalledWith({
+      channel: 'email.order-status-update',
+      idempotencyKey: 'status-ORD-456-shipped',
+      leaseSeconds: 300,
+      metadata: {
+        orderRef: 'ORD-456',
+        recipientEmail: 'buyer@example.com',
+        nextStatus: 'Shipped',
+      },
+    });
+    expect(deliveryStore.markDelivered).toHaveBeenCalledWith({
+      channel: 'email.order-status-update',
+      idempotencyKey: 'status-ORD-456-shipped',
+    });
   });
 
   it('should skip duplicate order status update', async () => {
@@ -170,52 +210,46 @@ describe('EmailModule', () => {
       timestamp: Date.now(),
     };
 
+    deliveryStore.claim.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
     await handler(job);
     expect(emailSender.send).toHaveBeenCalledTimes(1);
 
     await handler(job);
     expect(emailSender.send).toHaveBeenCalledTimes(1);
+    expect(deliveryStore.markDelivered).toHaveBeenCalledTimes(1);
   });
 
-  it('should evict oldest key when processedKeys cap is reached', async () => {
-    // Access private static for test override
-    const cap = (EmailModule as any).MAX_PROCESSED_KEYS as number;
-    expect(cap).toBe(10_000);
-
+  it('marks delivery as failed when the send step throws', async () => {
     await emailModule.onModuleInit();
     const handler = queue._handlers.get(EMAIL_JOBS.ORDER_CONFIRMATION)!;
+    emailSender.send.mockRejectedValueOnce(new Error('mailer down'));
 
-    const makeJob = (key: string) => ({
-      id: `j-${key}`,
-      name: EMAIL_JOBS.ORDER_CONFIRMATION,
-      data: {
-        customerEmail: 'buyer@example.com',
-        customerName: 'Jane',
-        orderRef: 'ORD-CAP',
-        totalFormatted: '$1.00',
-        items: [{ name: 'Item', quantity: 1, priceFormatted: '$1.00' }],
-        idempotencyKey: key,
+    await expect(
+      handler({
+        id: 'j6',
+        name: EMAIL_JOBS.ORDER_CONFIRMATION,
+        data: {
+          customerEmail: 'buyer@example.com',
+          customerName: 'Jane',
+          orderRef: 'ORD-FAIL',
+          totalFormatted: '$12.00',
+          items: [{ name: 'Widget', quantity: 1, priceFormatted: '$12.00' }],
+          idempotencyKey: 'order-confirm-failure',
+        },
+        attempts: 1,
+        timestamp: Date.now(),
+      })
+    ).rejects.toThrow('mailer down');
+
+    expect(deliveryStore.markFailed).toHaveBeenCalledWith({
+      channel: 'email.order-confirmation',
+      idempotencyKey: 'order-confirm-failure',
+      errorMessage: 'mailer down',
+      metadata: {
+        orderRef: 'ORD-FAIL',
+        recipientEmail: 'buyer@example.com',
       },
-      attempts: 1,
-      timestamp: Date.now(),
     });
-
-    // Fill up to cap
-    for (let i = 0; i < cap; i++) {
-      await handler(makeJob(`key-${i}`));
-    }
-    expect(emailSender.send).toHaveBeenCalledTimes(cap);
-
-    // Duplicate of first key should still be skipped (still in set)
-    await handler(makeJob('key-0'));
-    expect(emailSender.send).toHaveBeenCalledTimes(cap);
-
-    // Add one more beyond cap — should evict key-0
-    await handler(makeJob('key-overflow'));
-    expect(emailSender.send).toHaveBeenCalledTimes(cap + 1);
-
-    // Now key-0 was evicted, so it should be processed again
-    await handler(makeJob('key-0'));
-    expect(emailSender.send).toHaveBeenCalledTimes(cap + 2);
   });
 });

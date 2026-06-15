@@ -16,6 +16,11 @@ export type { WebhookEventLog } from './WebhookEventLog';
 export type { EmailSender, EmailMessage, EmailAddress, EmailResult } from './EmailSender';
 export type { JobDispatcher, JobDispatchReceipt } from './JobDispatcher';
 export type {
+  NotificationDeliveryClaim,
+  NotificationDeliveryFailure,
+  NotificationDeliveryStore,
+} from './NotificationDeliveryStore';
+export type {
   LowStockAlertProduct,
   LowStockAlertStore,
   LowStockAlertSource,

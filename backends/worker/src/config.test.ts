@@ -107,6 +107,8 @@ describe('resolveConfig', () => {
       const config = resolveConfig();
       expect(config.queueName).toBe('ecomsaas');
       expect(config.logLevel).toBe('info');
+      expect(config.runtimeMode).toBe('consumer');
+      expect(config.consumer.enabled).toBe(true);
       expect(config.scheduler.enabled).toBe(false);
     });
   });
@@ -114,6 +116,8 @@ describe('resolveConfig', () => {
   it('should enable in-process scheduler when SCHEDULER_ENABLED=true', () => {
     withEnv({ REDIS_URL: 'redis://localhost', SCHEDULER_ENABLED: 'true' }, () => {
       const config = resolveConfig();
+      expect(config.runtimeMode).toBe('all');
+      expect(config.consumer.enabled).toBe(true);
       expect(config.scheduler.enabled).toBe(true);
     });
   });
@@ -121,7 +125,26 @@ describe('resolveConfig', () => {
   it('should treat invalid SCHEDULER_ENABLED as the default (false)', () => {
     withEnv({ REDIS_URL: 'redis://localhost', SCHEDULER_ENABLED: 'maybe' }, () => {
       const config = resolveConfig();
+      expect(config.runtimeMode).toBe('consumer');
       expect(config.scheduler.enabled).toBe(false);
+    });
+  });
+
+  it('should run in scheduler-only mode when WORKER_MODE=scheduler', () => {
+    withEnv({ REDIS_URL: 'redis://localhost', WORKER_MODE: 'scheduler' }, () => {
+      const config = resolveConfig();
+      expect(config.runtimeMode).toBe('scheduler');
+      expect(config.consumer.enabled).toBe(false);
+      expect(config.scheduler.enabled).toBe(true);
+    });
+  });
+
+  it('should allow combined scheduler and consumer mode explicitly', () => {
+    withEnv({ REDIS_URL: 'redis://localhost', WORKER_MODE: 'all' }, () => {
+      const config = resolveConfig();
+      expect(config.runtimeMode).toBe('all');
+      expect(config.consumer.enabled).toBe(true);
+      expect(config.scheduler.enabled).toBe(true);
     });
   });
 

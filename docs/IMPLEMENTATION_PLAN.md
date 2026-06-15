@@ -1,6 +1,6 @@
 # Implementation Plan
 
-> **Status:** In progress — core commerce work through the core Phase 7.4 worker slice is complete. The next active worker follow-ups are 10.4 operational hardening and a partially implemented 10.5 low-idle worker redesign, while Phases 8-11 remain planned product and platform epics.  
+> **Status:** In progress — core commerce work through the core Phase 7.4 worker slice is complete. Phase 10.4 operational hardening is now complete, and Phase 10.5 low-idle worker redesign remains partially implemented while Phases 8-11 continue as planned product and platform epics.  
 > **Start Date:** January 22, 2026  
 > **Estimated Duration:** 30-33 weeks (part-time, extended after the May 2026 roadmap reprioritization)
 
@@ -310,7 +310,7 @@ and implemented by infrastructure adapter(s), preserving clean boundaries and SR
 
 **Goal:** Integrate Supabase Auth with NestJS
 
-**Status:** Complete — auth guards, role strategy, and request-scoped JWT propagation implemented.
+**Status:** Mostly complete — auth guards and role strategy are implemented, but request-scoped JWT propagation into Supabase client context is still not in place.
 
 **Deliverables:**
 
@@ -320,13 +320,13 @@ and implemented by infrastructure adapter(s), preserving clean boundaries and SR
 - [x] Role-based guards foundation (`Roles` decorator + `RolesGuard`)
 - [x] Auth module scaffolding (`AuthModule`, `/auth/me`)
 - [x] Tests for auth guards
-- [x] Request-scoped JWT propagation into Supabase client context for `auth.uid()` RLS policies
+- [ ] Request-scoped JWT propagation into Supabase client context for `auth.uid()` RLS policies
 - [x] Complete role strategy integration across feature modules/endpoints
 
 **Future Improvement Options (after workflow baseline is stable):**
 
-- Keep remote token validation with Supabase `auth.getUser(token)` (current baseline; simplest).
-- Add local JWT verification with Supabase JWKS (`jose`) to reduce auth latency.
+- Keep remote token validation with Supabase `auth.getUser(token)` as a fallback option when secret/JWKS handling changes.
+- Add Supabase JWKS-based local verification if the project moves away from the shared JWT secret approach.
 - Move JWT verification to an API gateway / edge layer for centralized auth checks.
 
 ### 1.3 First API Endpoint (Vertical Slice)
@@ -696,11 +696,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 **Goal:** Payment processing with Stripe
 
-**Status:** Complete — PaymentIntent per vendor, webhook handling with idempotency, signature verification. Stripe Connect (platform fees) deferred.
+**Status:** Complete — Stripe PaymentIntent checkout, webhook handling with idempotency, and signature verification are in place. Stripe Connect (platform fees and vendor payouts) remains deferred.
 
 **Deliverables:**
 
-- [x] Payment Intent creation (split per vendor)
+- [x] Payment Intent creation
 - [x] Payment confirmation (Stripe Elements)
 - [x] Webhook handling (payment_intent.succeeded, payment_intent.payment_failed)
 - [x] Idempotent ConfirmOrder use case
@@ -858,8 +858,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 - [x] Production adapter (Resend) + dev adapter (ConsoleEmailSender)
 - [x] HTML email templates: order confirmation, status update, base layout
 - [x] Enqueue email jobs from API use cases (order placed, status changed)
-- [x] Best-effort per-process deduplication in job handlers (skip if already sent within the same API instance)
-- [ ] Durable cross-instance idempotency store (for example Redis-backed deduplication)
+- [x] Best-effort per-process deduplication in job handlers (initial implementation)
+- [x] Durable cross-instance idempotency store for order emails and operational notifications
 
 **Dependencies:** Phase 7.2
 
@@ -867,12 +867,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 **Goal:** Create the worker application and scheduled job infrastructure, then implement the reconciliation, alerting, and cleanup job logic.
 
-**Status:** Completed for the core worker slice — standalone Node.js worker, BullMQ consumers, cron registration, graceful shutdown, and the three scheduled processors now run through application use cases with worker-side adapters. Follow-up notification preferences and durable email idempotency are tracked in 10.4.
+**Status:** Completed for the core worker slice — standalone Node.js worker, BullMQ consumers, explicit runtime modes, cron registration, graceful shutdown, and the three scheduled processors now run through application use cases with worker-side adapters.
 
 **Deliverables:**
 
 - [x] Create `backends/worker/` — lightweight Node.js process (no NestJS, standalone)
-- [x] Connect to same Redis and share `@ecomsaas/infrastructure` (application-layer sharing deferred to Phase 8+)
+- [x] Connect to same Redis and share `@ecomsaas/infrastructure` plus shared `@ecomsaas/application` use cases
 - [x] Register cron schedules for payment reconciliation (hourly), low-stock alerts (daily), and stale order cleanup (daily)
 - [x] Implement BullMQ worker wiring with structured logging, retry/backoff, and graceful shutdown
 - [x] Add the worker to Turborepo and the current Redis-focused Docker Compose stack
@@ -884,7 +884,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 ```
 API (producer) → Redis/BullMQ → Worker (consumer)
-Worker (scheduler) → Redis/BullMQ → Worker (consumer)
+Worker (`scheduler` or `all`) → Redis/BullMQ → Worker (`consumer` or `all`)
 ```
 
 **Dependencies:** Phase 7.2, Phase 7.3
@@ -1130,13 +1130,15 @@ and completed background automation.
 
 **Goal:** Harden the operational automation that now exists and give users control over resulting notifications.
 
+**Status:** Complete — operational alert preferences, durable notification idempotency, and replay-safe low-stock alert delivery are implemented.
+
 **Deliverables:**
 
 - [x] Implement payment reconciliation processor logic
 - [x] Implement low-stock alert processor logic
 - [x] Implement stale order cleanup processor logic
-- [ ] Add notification preferences for vendor operational alerts
-- [ ] Add durable cross-instance email job idempotency store
+- [x] Add notification preferences for vendor operational alerts
+- [x] Add durable cross-instance email job idempotency store
 
 **Completion Criteria:**
 
@@ -1152,16 +1154,16 @@ Decision update: this redesign is now partially implemented. The demo `gcp/` sta
 
 **Goal:** Remove the demo stack's always-on worker cost floor when jobs are only cron-driven, without throwing away the BullMQ abstraction needed for higher-scale environments.
 
-**Status:** Partially implemented — the current worker process still mixes in-process cron scheduling and BullMQ consumption for the scale-oriented path, but the demo Terraform deployment now routes the three implemented cron-driven jobs through authenticated internal API endpoints triggered by Cloud Scheduler.
+**Status:** Partially implemented — the demo Terraform deployment routes the three implemented cron-driven jobs through authenticated internal API endpoints triggered by Cloud Scheduler, and the worker package now supports explicit `consumer`, `scheduler`, and `all` runtime modes. The remaining design work is to narrow BullMQ usage to truly async workloads.
 
 **Implemented / Remaining Design:**
 
 - [x] Move payment reconciliation, low-stock alerts, and stale-order cleanup off the demo's in-process scheduler and into authenticated API automation endpoints.
 - [x] Route the demo `gcp/` deployment through Cloud Scheduler instead of the always-on worker VM.
 - [x] Remove the demo stack's Redis dependency from the deployed Terraform composition.
-- [ ] Split the worker runtime more explicitly into scheduler and consumer entrypoints for environments that still keep the long-lived worker.
+- [x] Split the worker runtime more explicitly into scheduler and consumer entrypoints for environments that still keep the long-lived worker.
 - [ ] Keep BullMQ only for genuinely asynchronous user-triggered work that benefits from retries, buffering, and queue inspection.
-- [ ] Make the dedicated BullMQ consumer optional by environment at the application packaging level, not only through Terraform composition.
+- [x] Make the dedicated BullMQ consumer optional by environment at the application packaging level, not only through Terraform composition.
 
 **Cost and Platform Notes:**
 
@@ -1173,8 +1175,8 @@ Decision update: this redesign is now partially implemented. The demo `gcp/` sta
 **Proposed Deliverables:**
 
 - [ ] Extract cron scheduling out of `backends/worker/src/main.ts`
-- [ ] Add authenticated automation endpoints or Cloud Run Job entrypoints for the three current scheduled processors
-- [ ] Make BullMQ consumer deployment optional per environment
+- [x] Add authenticated automation endpoints or Cloud Run Job entrypoints for the three current scheduled processors
+- [x] Make BullMQ consumer deployment optional per environment
 - [ ] Keep dedicated BullMQ consumer only for `gcp-scale` or after new non-cron async jobs land
 
 **Completion Criteria:**
@@ -1269,7 +1271,7 @@ the AI, storefront, analytics, operational, and observability roadmap is complet
 Do not pull blockchain work back into the active roadmap until all of the following are true:
 
 - [ ] Phase 0.5 CI/CD and preview environment baseline is complete
-- [ ] Phase 7.4 worker processors are complete
+- [x] Phase 7.4 worker processors are complete
 - [ ] Phases 8-11 each have at least one demoable outcome shipped
 - [ ] Observability for payments, queueing, and AI-assisted mutations is in place
 - [ ] A concrete product reason exists for adding web3 complexity
@@ -1344,7 +1346,7 @@ Each phase should meet:
 9. ✅ Complete Phase 0.7 (Infrastructure foundation/scaffold)
 10. ✅ Complete Phase 0.8 (Shared Validation Layer — Zod schemas)
 11. ✅ Complete Phases 1-7.3 core product foundation
-12. Finish Phase 7.4 worker processor logic
+12. Finish the remaining Phase 10.5 worker simplification around BullMQ scope and scheduler extraction
 13. Complete the remaining Phase 0.5 CI/CD and preview-environment baseline
 14. Start Phase 8.1 Copilot Foundations and 11.1 New Relic Foundation in parallel
 15. Ship one demoable slice from each active track before expanding scope
