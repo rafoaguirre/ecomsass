@@ -6,6 +6,7 @@ export type {
   BootstrapEnvWithSecretsOptions,
   PreloadSecretsOptions,
   ApplySecretsToEnvOptions,
+  LoadLocalEnvFilesOptions,
 } from './SecretsManager';
 export {
   EnvSecretsManager,
@@ -16,6 +17,7 @@ export {
   preloadSecrets,
   bootstrapEnvWithSecrets,
   applySecretsToEnv,
+  loadLocalEnvFiles,
   createSecretsManager,
   resolveSecretsManagerOptionsFromEnv,
   defaultSecretsManager,

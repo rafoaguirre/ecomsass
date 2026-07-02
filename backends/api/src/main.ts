@@ -3,11 +3,15 @@ import { Logger } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
-import { bootstrapEnvWithSecrets } from '@ecomsaas/infrastructure/secrets';
+import { bootstrapEnvWithSecrets, loadLocalEnvFiles } from '@ecomsaas/infrastructure/secrets';
 import { AppModule } from './app.module';
 import { OPTIONAL_PRELOAD_KEYS, REQUIRED_SECRET_KEYS } from './config';
 
 async function bootstrap() {
+  // Load local env files so bootstrap-backed secret resolution sees the same
+  // package-level config that NestJS would later use via ConfigModule.
+  loadLocalEnvFiles();
+
   // Resolve bootstrap-backed env values before NestJS reads process.env.
   await bootstrapEnvWithSecrets({
     requiredKeys: REQUIRED_SECRET_KEYS,

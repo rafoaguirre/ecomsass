@@ -1,6 +1,6 @@
 import { BullMQQueue } from '@ecomsaas/infrastructure/queue';
 import { createLogger } from '@ecomsaas/infrastructure/logger';
-import { bootstrapEnvWithSecrets } from '@ecomsaas/infrastructure/secrets';
+import { bootstrapEnvWithSecrets, loadLocalEnvFiles } from '@ecomsaas/infrastructure/secrets';
 import { OPTIONAL_PRELOAD_KEYS, resolveConfig } from './config.js';
 import { createLowStockAlertJobRunner } from './low-stock/createLowStockAlertJobRunner.js';
 import { createPaymentReconciliationJobRunner } from './payment-reconciliation/createPaymentReconciliationJobRunner.js';
@@ -20,15 +20,19 @@ import type {
 import type { WorkerDeps } from './deps.js';
 
 async function main(): Promise<void> {
-  // 1. Resolve secrets-backed environment first, then read config.
+  // 1. Load local env files first so package-level development config is
+  // available to both the secrets bootstrap and the config resolver.
+  loadLocalEnvFiles();
+
+  // 2. Resolve secrets-backed environment, then read config.
   await bootstrapEnvWithSecrets({
     optionalKeys: OPTIONAL_PRELOAD_KEYS,
   });
 
-  // 2. Resolve config (throws if Redis unconfigured)
+  // 3. Resolve config (throws if Redis unconfigured)
   const config = resolveConfig();
 
-  // 3. Create logger with resolved log level
+  // 4. Create logger with resolved log level
   const logger = createLogger({ name: 'worker', level: config.logLevel });
   logger.info('Worker starting…');
   logger.info('Config resolved', {
@@ -40,7 +44,7 @@ async function main(): Promise<void> {
     lowStockAlertsEnabled: Boolean(config.supabase),
   });
 
-  // 4. Create BullMQ queue (producer + consumer on same Redis)
+  // 5. Create BullMQ queue (producer + consumer on same Redis)
   const queue = new BullMQQueue({
     name: config.queueName,
     connection: {
@@ -57,7 +61,7 @@ async function main(): Promise<void> {
   const lowStockAlerts = createLowStockAlertJobRunner(config, logger);
   const staleOrderCleanup = createStaleOrderCleanupJobRunner(config, logger);
 
-  // 5. Build dependency container (the worker's "port" bundle)
+  // 6. Build dependency container (the worker's "port" bundle)
   const deps: WorkerDeps = {
     logger,
     queue,
@@ -66,7 +70,7 @@ async function main(): Promise<void> {
     staleOrderCleanup,
   };
 
-  // 6. Register job processors only when the runtime should consume jobs.
+  // 7. Register job processors only when the runtime should consume jobs.
   if (config.consumer.enabled) {
     queue.process<PaymentReconciliationData>(WORKER_JOBS.PAYMENT_RECONCILIATION, async (job) =>
       processPaymentReconciliation(job, deps)
@@ -85,7 +89,7 @@ async function main(): Promise<void> {
     logger.info('Job processors disabled for scheduler-only runtime');
   }
 
-  // 7. Optionally start in-process cron scheduler.
+  // 8. Optionally start in-process cron scheduler.
   // In production, Cloud Scheduler is the single source of truth and triggers
   // jobs via the API's /internal/jobs/* endpoints. This in-process scheduler
   // exists for local development and self-contained deployments.
@@ -97,7 +101,7 @@ async function main(): Promise<void> {
     logger.info('In-process cron scheduler disabled for this runtime mode');
   }
 
-  // 8. Graceful shutdown
+  // 9. Graceful shutdown
   let shuttingDown = false;
 
   const shutdown = async (signal: string): Promise<void> => {

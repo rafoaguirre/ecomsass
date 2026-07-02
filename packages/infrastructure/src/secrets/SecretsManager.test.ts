@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   applySecretsToEnv,
   bootstrapEnvWithSecrets,
@@ -6,6 +9,7 @@ import {
   EnvSecretsManager,
   InfisicalSecretsManager,
   InMemorySecretsManager,
+  loadLocalEnvFiles,
   preloadSecrets,
   resolveSecretsManagerOptionsFromEnv,
   SecretNotFoundError,
@@ -274,5 +278,44 @@ describe('applySecretsToEnv', () => {
     applySecretsToEnv({ A: 'new' }, { env, overwriteExisting: true });
 
     expect(env.A).toBe('new');
+  });
+});
+
+describe('loadLocalEnvFiles', () => {
+  it('should load package env files and let .env.local override .env', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'local-env-'));
+
+    try {
+      writeFileSync(join(dir, '.env'), 'REDIS_URL=redis://base\nQUEUE_NAME=base-queue\n');
+      writeFileSync(join(dir, '.env.local'), 'QUEUE_NAME=local-queue\nLOG_LEVEL=debug\n');
+
+      const env: Record<string, string | undefined> = {};
+      const loaded = loadLocalEnvFiles({ cwd: dir, env });
+
+      expect(loaded).toHaveLength(2);
+      expect(env.REDIS_URL).toBe('redis://base');
+      expect(env.QUEUE_NAME).toBe('local-queue');
+      expect(env.LOG_LEVEL).toBe('debug');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('should preserve shell-provided variables over env file values', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'local-env-'));
+
+    try {
+      writeFileSync(join(dir, '.env'), 'REDIS_URL=redis://from-file\n');
+
+      const env: Record<string, string | undefined> = {
+        REDIS_URL: 'redis://from-shell',
+      };
+
+      loadLocalEnvFiles({ cwd: dir, env });
+
+      expect(env.REDIS_URL).toBe('redis://from-shell');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

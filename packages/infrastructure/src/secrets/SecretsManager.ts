@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseEnv } from 'node:util';
+
 /**
  * Secrets manager interface for dependency injection.
  */
@@ -266,6 +270,12 @@ export interface ApplySecretsToEnvOptions {
   overwriteExisting?: boolean;
 }
 
+export interface LoadLocalEnvFilesOptions {
+  cwd?: string;
+  env?: Record<string, string | undefined>;
+  files?: readonly string[];
+}
+
 /**
  * Attach resolved secrets to a target env object (defaults to process.env).
  */
@@ -282,6 +292,43 @@ export function applySecretsToEnv(
     }
     env[key] = value;
   }
+}
+
+/**
+ * Load local `.env` files into the target environment before bootstrap code
+ * resolves secrets. Package-local files are loaded in order so `.env.local`
+ * can override `.env`, while shell-provided variables still win.
+ */
+export function loadLocalEnvFiles(options: LoadLocalEnvFilesOptions = {}): string[] {
+  const cwd = options.cwd ?? process.cwd();
+  const env = options.env ?? process.env;
+  const files = options.files ?? ['.env', '.env.local'];
+  const protectedKeys = new Set(
+    Object.entries(env)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key)
+  );
+  const loadedFiles: string[] = [];
+
+  for (const file of files) {
+    const absolutePath = resolve(cwd, file);
+    if (!existsSync(absolutePath)) {
+      continue;
+    }
+
+    const parsed = parseEnv(readFileSync(absolutePath, 'utf8'));
+    for (const [key, value] of Object.entries(parsed)) {
+      if (protectedKeys.has(key)) {
+        continue;
+      }
+
+      env[key] = value;
+    }
+
+    loadedFiles.push(absolutePath);
+  }
+
+  return loadedFiles;
 }
 
 export interface PreloadSecretsOptions extends ApplySecretsToEnvOptions {
