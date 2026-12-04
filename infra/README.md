@@ -39,11 +39,15 @@ What remains intentionally incomplete or opt-in:
 
 ## Next Steps
 
-1. Apply the per-layer Terraform Cloud bootstrap path for every live demo and scale workspace so no workspace still uses a shared run identity.
-2. Add CI image signing and attestation, then enable Binary Authorization in a real environment.
-3. Apply and test the origin mTLS path in a non-production scale workspace and capture operator proof.
-4. Run a live IAM audit in GCP and compare deployed bindings against Terraform and bootstrap intent.
-5. Keep the deployment identity restricted to the protected deployment ref. If feature-branch publishing is added, provision a separate registry-only identity.
+Follow the [current delivery milestones](../docs/IMPLEMENTATION_PLAN.md). M1 establishes proof for one selected low-cost environment before expanding infrastructure scope.
+
+1. Choose the GCP demo or an existing-host Portainer deployment as the routine backend release path. Configure separate frontend hosting and required external services, and record the environment's cost assumptions.
+2. Follow the [upgrade and rollback runbook](terraform/README.md#backend-upgrade-and-rollback). Record exact schema/image versions and runtime configuration, apply pending recovery migrations with consumers drained, then verify health, scheduled processing, notification delivery, and a supported rollback. For an active GCP demo, prepare the migration rollout before main CI triggers the API deployment.
+3. Capture live environment evidence. For GCP this includes the selected workspaces' per-layer Terraform Cloud identities, deployed IAM bindings, DNS/domain ownership, certificate activation, and service health. Complete one browser checkout-to-vendor-fulfillment journey and retain the release record.
+4. Add the minimal request/job correlation and actionable alerts required by M3, then measure checkout/order-list performance before making capacity claims.
+5. Keep scale-only expansion conditional on a concrete need. In existing scale environments, satisfy registry digest-pin and serving-certificate migration prerequisites before applying those changes. Prove image signing/attestation before enabling Binary Authorization, and verify optional origin mTLS in a non-production environment before relying on it.
+
+Keep the deployment identity restricted to the protected deployment ref. Feature-branch image publishing, if introduced, requires a separate registry-only identity. Provisioning every scale component is outside the initial release-proof milestone.
 
 ## Regression fixes
 

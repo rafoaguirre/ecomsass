@@ -2,6 +2,8 @@
 
 > Quick reference for the architectural decisions shaping the current implementation and near-term roadmap.
 
+The [December 2026 implementation plan](IMPLEMENTATION_PLAN.md) is the current priority baseline. M1 proves one release environment, M2 makes checkout durable and resumable, M3 adds operational visibility and measured performance, and M4 polishes the commerce demo before a bounded read-only copilot. Existing code, local validation, and live environment verification are tracked separately.
+
 ## Core Technology Decisions
 
 ### Message Queue: **BullMQ**
@@ -13,7 +15,7 @@
 - **Implemented:** `BullMQQueue` adapter in `packages/infrastructure/queue` with single-worker dispatch map, retry/backoff
 - **Admin:** Bull Board dashboard at `/admin/queues` (HTTP Basic Auth in production)
 - **Fallback:** Graceful degradation to `InMemoryQueue` when Redis is not configured
-- **Deployment direction:** keep Redis-backed BullMQ in `gcp-scale/`; the deployed low-cost `gcp/` demo now runs without Redis for the current cron-driven automation slice
+- **Deployment profiles:** keep Redis-backed BullMQ in `gcp-scale/` and Portainer; the low-cost `gcp/` Terraform composition runs without Redis. Applying and verifying a live environment remains an M1 task.
 
 ### Email: **Resend**
 
@@ -29,19 +31,20 @@
 
 - Lightweight standalone process (no NestJS overhead) in `backends/worker/`
 - Shares Redis with the API. The persistent worker consumes `ecomsaas-automation` for scheduled jobs and `ecomsaas` for transactional email.
-- **Cron scheduler:** croner library drives periodic job enqueuing
+- **Cron scheduler:** `scheduler.ts` uses croner for local/self-contained periodic job enqueuing. GCP uses Cloud Scheduler against authenticated API automation endpoints.
 - **Schedules:** Payment reconciliation (hourly), low-stock alerts (daily @ 06:00 UTC), stale order cleanup (daily @ 03:00 UTC)
 - **Runtime modes:** `WORKER_MODE=consumer|scheduler|all` allows the worker package to run only the BullMQ consumer, only the in-process scheduler, or both
 - **Processors:** reconciliation, alerting, and cleanup all run real application-layer use cases
 - **Shutdown:** Graceful SIGTERM/SIGINT handling — stops crons, drains worker, closes queue
 - **Docker:** Dedicated Compose service with Redis health dependency
-- **Deployment direction:** the deployed demo path now uses Cloud Scheduler-triggered internal API jobs and drops Redis from `gcp/`; `gcp-scale/` keeps the worker plus Redis-backed queueing model
+- **Implemented packaging:** the demo composition uses direct API automation without a worker VM or Redis; scale and Portainer keep persistent queue consumers. Scheduler extraction and optional consumer runtime modes already exist. Live release and rollback proof remains part of M1.
 
 ### Payment Processing: **Stripe PaymentIntents First**
 
 - Current checkout uses Stripe PaymentIntents with webhook-driven confirmation
 - Payment events and webhook replays are persisted for durable idempotency
 - Stripe Connect onboarding and payout splitting remain deferred
+- Checkout currently creates a separate order and PaymentIntent per store. It is not a single atomic payment across vendors. Browser progress is transient, and the gateway does not yet provide a stable provider idempotency key. M2 adds persisted attempts, retry/resume behavior, and the corresponding browser failure-path coverage before further feature expansion.
 
 ### Recovery and Delivery Boundaries
 
@@ -57,46 +60,43 @@
 - Optional secrets already supplied in the environment do not require remote lookups. Missing Infisical keys are treated as absent; authentication, permission, and transport failures still abort startup.
 - The GCP deployment identity trusts only the main deployment workflow. Image publication follows successful exact-commit CI and runtime dependency smoke checks. Feature branches do not receive Cloud Run deployment credentials.
 
-### Subdomain Routing: **Next.js Middleware (Primary)**
+### Subdomain Routing: **Planned Next.js Middleware**
 
-- **Pros**: No external dependency, easy local dev, full control
-- **Alternative**: Cloudflare Workers (evaluate if performance demands)
-- Implementation: Middleware extracts subdomain → rewrites to `/store/[slug]`
+- **Current:** storefront pages use `/stores/[slug]` and `/stores/[slug]/products/[id]`. Middleware refreshes Supabase sessions and does not extract store subdomains.
+- **Planned:** evaluate subdomain-to-store rewrites when the storefront routing epic is scheduled, with local and deployed DNS/TLS coverage.
+- Keep the current path-based route for the initial commerce release proof.
 
 ### MCP Server: **AI Chat Interface**
 
 - **Status:** Planned, not yet implemented in this repository
 - Vendors query API data via natural language
-- Set subscriptions, schedules, configurations easily
-- Connects to API internally
+- Start with read-only, tenant-scoped store questions and repeatable evaluations after the commerce milestones.
+- Mutating tools, subscriptions, schedules, and configuration changes remain later scope requiring preview, approval, and audit behavior.
+- Reuse existing application/API boundaries. Create a separate MCP service only when the selected integration requires it.
 
 ### File Storage
 
-**Production**: Supabase Storage / GCP Cloud Storage / AWS S3
-**Local Development (planned)**: **MinIO** (S3-compatible Docker container)
-
-- Perfect for local S3/GCS simulation
-- Not yet included in the current root `docker-compose.yml`
+- **Implemented:** `ProductsModule` selects `S3Storage` when configured and an in-memory adapter otherwise. The S3 adapter supports presigned URLs and configurable endpoints.
+- **Planned local integration:** MinIO is compatible with that S3 interface but is not included in the root `docker-compose.yml`.
+- Supabase Storage and Google Cloud Storage are not implemented storage adapters. Vendor product image upload UI and its end-to-end deployed flow remain backlog.
 
 ### Real-Time Features: **Supabase Realtime**
 
-- Order status updates
-- Inventory sync
-- Live notifications
-- No separate real-time service needed
-- Efficient WebSocket-based subscriptions
+- **Status:** planned product integration. Current order views use ordinary reads and refresh/revalidation paths.
+- Candidate uses are order status updates, inventory synchronization, and live notifications.
+- Add subscriptions only after the critical commerce flow has release proof and operational visibility.
 
-### Database Migrations: **Supabase CLI (Wrapped)**
+### Database Migrations: **Supabase CLI and Versioned SQL**
 
-- Wrapper in `packages/infrastructure/database`
-- Abstraction allows future tool changes
-- Environment-aware (dev, staging, production)
+- Versioned SQL lives in `supabase/migrations/` and is applied through the Supabase CLI/operator workflow.
+- `packages/infrastructure/database` exports a Supabase client factory and a separate SQL interface/stub. It does not wrap the migration CLI.
+- Recovery changes require forward migration coverage for previously recorded schema versions and the documented drain/upgrade/rollback procedure.
 
 ### Supabase Client vs SQL Database Interface
 
 - **`Database` interface** (`packages/infrastructure/database/Database.ts`): Raw SQL
-  abstraction (`query`, `execute`, `beginTransaction`). Used for complex queries,
-  migrations, or cases where PostgREST is insufficient.
+  abstraction (`query`, `execute`, `beginTransaction`) with an in-memory stub.
+  PostgreSQL/MySQL adapters are not implemented, and production repositories do not use this interface.
 - **`createSupabaseClient`** (`packages/infrastructure/database/SupabaseClient.ts`):
   Factory for `@supabase/supabase-js` client. Used in repository implementations
   for standard CRUD via PostgREST (`client.from('table').select()`).
@@ -109,20 +109,19 @@
 
 ### Clean Architecture & Database
 
-- **Domain Layer**: Pure entities (no DB specifics)
-- **Application Layer**: Use cases with repository interfaces
-- **Infrastructure Layer**: DB adapters per app
-  - API: Direct Supabase access
-  - Frontend: HTTP calls to API
-  - Each implements repository interfaces
+- **Domain:** pure entities, models, and value objects with no runtime dependencies.
+- **Application:** framework-independent use cases and ports, depending only on domain.
+- **Infrastructure:** provider adapters implement application ports. Nest modules and the worker compose them with use cases.
+- **Clients:** shared HTTP clients call the API for business mutations. Some server-rendered dashboard/order reads use Supabase directly under user-session RLS and remain coupled to the database schema.
+- **Enforcement:** root ESLint rules restrict inward package imports. The API's service-role repositories bypass RLS, so API authentication and ownership checks remain essential. Request-scoped user JWT propagation is not implemented.
+- **Targeted follow-up:** move checkout workflow orchestration into application use cases while implementing M2, reuse shared transport contracts, and consolidate growing dashboard business queries behind a clear query/service boundary.
 
 ### Caching: **Redis**
 
-- Product catalogues
-- Frequently accessed endpoints
+- Intended uses include product catalogues and frequently accessed endpoints; the adapter's presence alone does not establish a measured cache benefit.
 - **Implemented:** `RedisCache` adapter in `packages/infrastructure/cache` (ioredis, key namespacing, TTL, mget/mset)
 - **Fallback:** Graceful degradation to `InMemoryCache` when Redis is not configured
-- **Deployment direction:** Redis caching remains part of `gcp-scale/`; the deployed low-cost `gcp/` demo stack no longer depends on Redis being present
+- **Deployment direction:** Redis caching remains part of `gcp-scale/`; the low-cost `gcp/` Terraform composition omits Redis. Live release proof remains M1 work.
 
 ### ID Generation Boundary
 
@@ -156,9 +155,9 @@
 - Single deployable app
 - Feature modules (Auth, Stores, Products, Orders)
 - Clear module boundaries
-- Easy extraction to microservices later
+- Preserve the modular monolith while proving the current commerce flow. No service split is required by the active milestones.
 - **API Style**: REST (no GraphQL for now)
-- **Versioning**: Not needed initially (add when API stabilizes)
+- **Versioning**: public business routes and Stripe webhooks already use `/api/v1`; health and automation use `/health` and `/internal/jobs/*` respectively.
 
 ### Backend Worker Architecture
 
@@ -172,7 +171,10 @@
 - Understood as part of every phase
 - Unit tests: Domain & application layers
 - Integration tests: API endpoints
-- E2E tests: Critical flows
+- HTTP e2e tests: API flows
+- PostgreSQL regression tests: migration upgrades, recovery transactions, RPC permissions, and supported rollback contracts
+- Container checks: build the three backend Dockerfiles and exercise their default commands
+- Browser-level commerce journey and failure-path tests remain active M1/M2 work; neither frontend currently has its own test suite.
 
 ## Deferred Decisions
 
@@ -192,28 +194,27 @@
 
 - **Current roadmap default:** New Relic
 - Rationale: prior team familiarity lowers implementation risk and increases the chance of shipping meaningful APM, browser monitoring, worker instrumentation, and dashboards early
-- Implementation approach: instrument API, frontends, and worker first; keep shared tracing abstractions in `packages/infrastructure/tracing` where practical
+- M3 starts with request/job correlation and visibility into checkout, recovery, and notification failures, then verifies a small set of useful alerts and latency baselines.
+- The shared tracing package currently provides console/no-op implementations. New Relic APM/browser/worker instrumentation and dashboards remain planned, with account cost and configuration checked before adoption.
 
-### API Versioning
+### API Compatibility
 
-- Not needed until API stabilizes and "launches"
-- Will add `/api/v1/`, `/api/v2/` pattern when necessary
+- Preserve existing `/api/v1` contracts and add consumer-facing regression coverage for changed response shapes.
+- Introduce another public version only when a concrete incompatible change requires it.
 
 ## Local Development Setup
 
 ### Docker Compose Services
 
-```yaml
-services: api
-  worker
-  redis
-```
+The root `docker-compose.yml` starts Redis and a worker. Run the API and both frontends through the workspace development commands. Worker business automation requires the corresponding Supabase/Stripe/email configuration. The separate `docker-compose.ecomsaas.local.yml` is the registry-backed API, worker, and authenticated Redis stack for Portainer/existing-host deployment.
 
 ### Ports
 
 - API: `localhost:3000`
-- Worker: `localhost:3001`
+- Storefront: `localhost:3001`
+- Vendor: `localhost:3002`
 - Redis: `localhost:6379`
+- Worker: no HTTP listener
 
 ## Shared Packages Structure
 
@@ -233,9 +234,9 @@ packages/
     ├── http/            # HTTP client
     ├── cache/           # Cache interface + Redis adapter (in-memory fallback)
     ├── queue/           # JobQueue interface + BullMQ adapter (in-memory fallback)
-    ├── database/        # Database interface
-    ├── storage/          # File storage (S3/MinIO adapter)
-    └── tracing/         # Observability
+    ├── database/        # Supabase client factory + SQL interface/stub
+    ├── storage/         # S3-compatible and in-memory adapters
+    └── tracing/         # Console/no-op tracing; exporter integration planned
 ```
 
 ## Portainer Deployment Strategy
@@ -273,10 +274,10 @@ The stack includes the backend services. Host the storefront and vendor Next.js 
 
 ## Key Principles
 
-1. **Clean Architecture**: Strict layer separation
-2. **DRY**: Shared code in packages
+1. **Clean Architecture**: Inward package dependencies with explicit application ports
+2. **DRY**: Reuse shared contracts and workflows where they have a common responsibility
 3. **Environment Agnostic**: Code doesn't change between envs
-4. **Modularity**: Easy microservices extraction
+4. **KISS and Modularity**: Preserve focused modules and one routine release profile, with scale infrastructure as a separate reference
 5. **Test Early**: Tests from day 1
 6. **Security Progressive**: Add as we go (portfolio project)
 7. **Documentation as Code**: Keep docs updated
@@ -290,5 +291,6 @@ The stack includes the backend services. Host the storefront and vendor Next.js 
 
 ---
 
-**Last Updated**: June 8, 2026  
-**Status**: Phase 7.4 complete, 10.4 operational hardening complete, and 10.5 worker/runtime simplification still partially in progress
+**Last Updated**: December 4, 2026
+
+**Status**: Core commerce, worker modes, recovery hardening, and low-idle deployment packaging are implemented. Active milestones prioritize release proof, resumable checkout, operational visibility, and a polished commerce demo before bounded read-only AI work. Live deployment verification and broader product epics remain open.

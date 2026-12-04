@@ -1,8 +1,10 @@
 # EcomSaaS Architecture
 
-> **Version:** 1.0.0  
-> **Last Updated:** June 8, 2026  
-> **Status:** Active development. Core commerce flows through Phase 7.4 are implemented, including payment reconciliation, low-stock alerts, stale-order cleanup, durable notification idempotency, and vendor operational alert preferences. The next roadmap priorities focus on the remaining low-idle worker split, AI workflows, storefront depth, analytics, and observability.
+> **Version:** 1.0.0
+>
+> **Last Updated:** December 4, 2026
+>
+> **Status:** Active portfolio development. Core commerce, scheduled automation, notification recovery, and backend deployment tooling are implemented. Local container and database upgrade/rollback checks pass. Live cloud release proof, durable checkout recovery, essential observability, and commerce polish are the active priorities before a bounded read-only copilot. See [the active roadmap](IMPLEMENTATION_PLAN.md#active-delivery-milestones).
 
 ## Overview
 
@@ -13,34 +15,31 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 ### 1. Multi-Tenant Store Management
 
 - Vendors register and create customized online stores
-- Each store accessible via:
-  - Subdomain routing: `{store-slug}.oursite.com`
-  - Marketplace listing: Central discovery platform
-- Store configuration via traditional forms and AI chat interface
+- Storefront pages use `/stores/[slug]`, with marketplace listings and product detail routes
+- Wildcard subdomain routing remains planned; the current Next.js middleware refreshes auth sessions
+- Store configuration uses forms; AI chat remains planned
 
 ### 2. Product & Subscription Management
 
-- Product catalog management
-- Subscription-based products
-- Inventory tracking
-- Order management
-- Multi-vendor cart support in marketplace
+- Product catalog management, inventory tracking, and order management
+- Multi-vendor cart support in the marketplace
+- Subscription domain models exist; recurring billing and customer subscription management remain planned
 
 ### 3. User Roles & Access
 
 **Vendors:**
 
 - Manage own store
-- Post products/subscriptions
-- View analytics and orders
-- Can shop on marketplace (purchases tagged as inventory)
+- Manage product listings; subscription billing remains planned
+- View basic live dashboard counts/revenue and manage orders; comprehensive analytics remain planned
+- Vendor/customer roles share the underlying account model; purchasing and inventory automation remain separate workflows
 
 **Customers:**
 
 - Browse marketplace
 - Shop from multiple vendors in single cart
 - Order tracking
-- Subscription management
+- Subscription management remains planned
 
 ### 4. Payment Processing
 
@@ -58,7 +57,8 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 
 ### 5. AI-Powered Management (Planned)
 
-- MCP server for vendor-AI chat interaction
+- Read-only vendor assistant with tenant-scoped tools and repeatable evaluations
+- MCP remains a possible transport extension; `backends/mcp` has not been created
 - Natural language store configuration
 - Automated assistance for common tasks
 
@@ -66,50 +66,24 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 
 ### High-Level Components
 
+```mermaid
+flowchart LR
+  Vendor[Vendor Next.js app] --> API[NestJS modular API]
+  Storefront[Storefront Next.js app] --> API
+  Vendor --> Supabase[Supabase Auth and PostgreSQL]
+  Storefront --> Supabase
+  API --> Supabase
+  API --> Stripe[Stripe]
+  API --> Redis[Redis and BullMQ]
+  Redis --> Worker[Node.js worker]
+  Worker --> Supabase
+  Worker --> Stripe
+  Scheduler[Cloud Scheduler] --> API
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                         User Layer                               │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
-│  │   Vendor     │  │ Marketplace  │  │   Mobile     │          │
-│  │   Web App    │  │   Web App    │  │   (Future)   │          │
-│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘          │
-└─────────┼──────────────────┼──────────────────┼──────────────────┘
-          │                  │                  │
-          └──────────────────┼──────────────────┘
-                             │
-┌─────────────────────────────────────────────────────────────────┐
-│                      API Gateway / CDN                           │
-│                   (Cloudflare / Nginx)                           │
-└─────────────────────────┬───────────────────────────────────────┘
-                          │
-          ┌───────────────┼───────────────┐
-          │               │               │
-┌─────────▼─────┐  ┌──────▼──────┐  ┌────▼────────┐
-│               │  │             │  │             │
-│   Main API    │  │  MCP Server │  │  Background │
-│  (NestJS)     │  │  (Planned)  │  │   Worker    │
-│               │  │             │  │  (Jobs)     │
-└───────┬───────┘  └──────┬──────┘  └────┬────────┘
-        │                 │              │
-        └─────────────────┼──────────────┘
-                          │
-        ┌─────────────────┼─────────────────┐
-        │                 │                 │
-┌───────▼────────┐ ┌──────▼──────┐ ┌───────▼────────┐
-│                │ │             │ │                │
-│   Supabase     │ │   Redis     │ │   Message      │
-│   (Auth+DB)    │ │  (Cache+    │ │   Queue        │
-│                │ │   Queue)    │ │  (BullMQ)      │
-└────────────────┘ └─────────────┘ └────────────────┘
 
-┌─────────────────────────────────────────────────────────────────┐
-│                    External Services                             │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
-│  │    Stripe    │  │   Polygon    │  │   Supabase   │          │
-│  │   Payments   │  │  Blockchain  │  │   Storage    │          │
-│  └──────────────┘  └──────────────┘  └──────────────┘          │
-└─────────────────────────────────────────────────────────────────┘
-```
+This diagram shows the implemented components across deployment profiles. The GCP demo omits Redis and the worker VM, and Scheduler invokes authenticated internal API jobs directly. Scale and Portainer deployments use distinct automation and email queues consumed by the persistent worker. Scale Scheduler invokes API producers; Portainer can use the worker's in-process scheduler. The clients use Supabase for authentication, and some vendor server components also query database read models directly.
+
+MCP, mobile clients, realtime product experiences, and blockchain integrations remain planned or parked. They are not deployed components of the current application. Client hosting is configured separately from the backend reference stacks.
 
 ### Technology Stack
 
@@ -119,7 +93,7 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 - **Language:** TypeScript
 - **Styling:** Tailwind CSS + shadcn/ui
 - **State Management:** Zustand / TanStack Query
-- **Forms:** React Hook Form + Zod validation
+- **Forms:** React component state and application form handlers; shared Zod schemas validate API inputs
 - **Build:** Turbo (monorepo orchestration)
 
 #### **Backend Services**
@@ -134,11 +108,9 @@ EcomSaaS is a multi-tenant e-commerce platform that enables vendors to create an
 
 - **Primary Database:** Supabase (PostgreSQL)
 - **Authentication:** Supabase Auth
-- **Caching:** Redis (catalogues, frequently accessed data)
-- **Message Queue:** BullMQ (Redis-based, priority queuing, cloud-agnostic)
-- **File Storage:**
-  - Production: Supabase Storage / GCP Cloud Storage / AWS S3
-  - Local Development: MinIO (S3-compatible Docker container)
+- **Caching:** Redis adapter with in-memory fallback when Redis is absent
+- **Message Queue:** BullMQ for Redis-backed environments; demo scheduled work executes directly
+- **File Storage:** Configurable S3-compatible adapter and in-memory fallback. MinIO is compatible with the adapter but is not included in the current root Compose stack. Product upload UI completion remains roadmap work.
 
 #### **Payments & Blockchain**
 
@@ -162,45 +134,37 @@ This project follows Clean Architecture principles with clear separation between
 
 ### Architectural Layers
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Presentation Layer                        │
-│  (UI, API Controllers, Routes, Components)                   │
-│  - frameworks/web/         (Next.js apps)                    │
-│  - frameworks/api/         (NestJS controllers)              │
-└─────────────────────┬───────────────────────────────────────┘
-                      │ Depends on ↓
-┌─────────────────────▼───────────────────────────────────────┐
-│                   Application Layer                          │
-│  (Use Cases, Business Rules, Orchestration)                  │
-│  - packages/application/   (Shared use cases)                │
-│  - GetOrders, CreateStore, ProcessPayment                    │
-└─────────────────────┬───────────────────────────────────────┘
-                      │ Depends on ↓
-┌─────────────────────▼───────────────────────────────────────┐
-│                    Domain Layer                              │
-│  (Entities, Value Objects, Business Logic)                   │
-│  - packages/domain/        (Shared domain models)            │
-│  - User, Order, Product, Store, Payment                      │
-└─────────────────────┬───────────────────────────────────────┘
-                      │ Implemented by ↑
-┌─────────────────────▼───────────────────────────────────────┐
-│                 Infrastructure Layer                         │
-│  (External Services, DB, APIs, File System)                  │
-│  - Each app has its own infrastructure                       │
-│  - Database repos, HTTP clients, Email services              │
-└─────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+  Roots[API modules and worker startup] --> Application[application use cases and ports]
+  Roots --> Infrastructure[infrastructure adapters]
+  Transport[controllers and client HTTP adapters] --> Contracts[contracts]
+  Infrastructure --> Application
+  Infrastructure --> Domain[domain]
+  Application --> Domain
+  Contracts --> Domain
 ```
 
-### Dependency Rule
+Arrows indicate source-code dependencies. Domain has no runtime dependencies. Application defines use cases and ports and depends only on domain. Contracts contain transport types and depend on domain. Shared infrastructure implements application ports and uses provider libraries. Nest modules and worker startup construct adapters and inject them into use cases.
 
-- Inner layers **NEVER** depend on outer layers
-- Domain layer is completely independent (pure business logic)
-- Application layer depends only on domain
-- Infrastructure implements interfaces defined in inner layers
-- Presentation layer orchestrates everything
-- ID generation is treated as an infrastructure concern and consumed in use cases via
-  injected ports (Phase 0.7 extraction target)
+### Dependency Rule and Enforcement
+
+- Inner layers must not import outer layers or application frameworks.
+- Root [`eslint.config.js`](../eslint.config.js) already restricts imports in domain, contracts, application, and infrastructure. Workspace lint runs in CI.
+- API controllers map requests and responses. Composition roots own concrete adapter construction.
+- ID generation is consumed through an application `IdGenerator` port and implemented by infrastructure.
+- `OrderPlacementStore` expresses atomic stock reservation, reference allocation, and order persistence without exposing PostgreSQL transaction mechanics to the use case.
+
+### Current Architecture Assessment
+
+The core package dependency direction follows Clean Architecture. Shared email handlers, order serialization, and recovery use cases reduce meaningful API/worker duplication. Remaining improvements are focused workflow changes.
+
+- `backends/api/src/checkout/checkout.service.ts` still owns placement, provider setup, compensation, ledger writes, and webhook orchestration inside a Nest service. Extract framework-independent application use cases while implementing durable checkout attempts.
+- `clients/storefront/src/app/checkout/page.tsx` redeclares a response type that differs from `packages/contracts/src/dtos/orders/CheckoutSession.ts`. Reuse the shared contract as part of that checkout slice.
+- Vendor server components, including the dashboard, query Supabase directly. This couples business read models to database structure. Put evolving metrics and currency rules behind a query/service boundary.
+- `PlaceOrder` loads products sequentially, and checkout attaches provider data through a full aggregate save. Batch distinct product reads and add a focused conditional payment-attachment port while preserving domain validation and concurrency checks.
+
+Keep the modular API, optional worker, and Supabase Auth. Use one low-cost profile for routine release proof. Additional services or packages should follow demonstrated needs. These improvements support DRY, focused responsibilities, dependency inversion, and KISS without changing the core architecture.
 
 ### Shared vs App-Specific Code
 
@@ -218,11 +182,9 @@ This project follows Clean Architecture principles with clear separation between
 
 **App-Specific:**
 
-- Infrastructure implementations differ per app:
-  - API: Direct database access
-  - Frontend: API HTTP calls
-  - Worker: Queue consumers
-- Each app implements its own infrastructure layer
+- API feature adapters implement repositories and external provider access, composed through Nest modules.
+- Frontends share the HTTP client factory and UI packages, use Supabase SSR auth, and retain some direct Supabase reads in server components.
+- Worker adapters reuse shared infrastructure and invoke the same application recovery/alert use cases as internal API jobs.
 
 ## Monorepo Structure
 
@@ -257,66 +219,21 @@ Planned but not yet created in the workspace:
 
 ## Key Architectural Decisions
 
-### 1. Multi-Tenancy via Subdomains
+### 1. Multi-Tenancy and Store Routing
 
-**Decision:** Each vendor store accessible via `{slug}.oursite.com`
+**Current implementation:** Store and product records carry tenant identifiers. API guards and ownership checks protect business operations. Public store pages use `/stores/[slug]`, and product pages use `/stores/[slug]/products/[id]`.
 
-**Primary Implementation:** Next.js middleware for subdomain routing
+**Planned extension:** Store subdomains such as `{slug}.oursite.com` need wildcard DNS, host validation, tenant resolution, and routing tests. The current storefront middleware handles Supabase auth sessions and does not implement subdomain rewrites. Path-based routing remains the supported demo route.
 
-**Advantages of Next.js Middleware:**
+### 2. Supabase for Authentication and PostgreSQL
 
-- No external service dependency
-- Direct access to request context
-- Easy local development
-- Simplified deployment (single app)
-- Full control over routing logic
+**Decision:** Keep managed Supabase Auth and PostgreSQL. Repository/application ports isolate business use cases from provider SDKs.
 
-**Alternative: Cloudflare Workers**
-
-- Pros: Edge routing (faster), DDoS protection, independent of Next.js
-- Cons: Additional complexity, external dependency, harder local testing
-- Decision: Evaluate if performance demands it later
-
-**Implementation Details:**
-
-- DNS wildcard configuration: `*.oursite.com`
-- Next.js middleware extracts subdomain from hostname
-- Store lookup and routing based on subdomain
-- Rewrite to `/store/[slug]` route internally
-
-**Alternatives Considered:**
-
-- Path-based: `oursite.com/stores/{slug}` (less professional, worse SEO)
-- Separate domains: Expensive, complex DNS management
-
-### 2. Supabase as Backend-as-a-Service
-
-**Decision:** Use Supabase for auth, database, and edge functions
-
-**Benefits:**
-
-- Rapid development (auth out of the box)
-- PostgreSQL with Row Level Security (RLS)
-- Realtime subscriptions for live updates
-- Supabase Storage for file uploads
-- Edge functions for scheduled tasks
-
-**Considerations:**
-
-- Vendor lock-in (acceptable for portfolio project)
-- May need database abstraction layer if migrating later
-- Self-hosted option available if needed
-
-**Real-Time Features:**
-
-- **Supabase Realtime** for database change subscriptions
-- Use cases:
-  - Order status updates (customer and vendor views)
-  - Inventory sync across apps
-  - Live notifications
-- Implementation: Subscribe to specific tables/rows in frontend
-- No separate real-time service needed (Supabase handles it)
-- Efficient: Only relevant clients receive updates via WebSocket
+- Both clients use Supabase SSR/session helpers.
+- API JWT verification and role/ownership checks protect service-role database operations. Service-role access bypasses RLS, so application authorization remains required.
+- Client-side database access uses user sessions and applicable RLS policies.
+- Realtime product experiences remain planned. Supabase Edge Functions are not the scheduler runtime; GCP demo jobs use Cloud Scheduler and internal API endpoints.
+- Storage uses the configurable S3-compatible adapter. Selecting another storage provider requires an explicit adapter/configuration decision.
 
 ### 3. NestJS for Main API
 
@@ -334,14 +251,14 @@ Planned but not yet created in the workspace:
 **Module Structure Example:**
 
 ```
-src/
-├── modules/
-│   ├── auth/         # Authentication module
-│   ├── stores/       # Store management
-│   ├── products/     # Product catalog
-│   ├── orders/       # Order processing
-│   └── payments/     # Payment handling
-└── common/           # Shared utilities
+backends/api/src/
+├── auth/             # Authentication module
+├── stores/           # Store management
+├── products/         # Product catalog
+├── orders/           # Order processing
+├── checkout/         # Stripe gateway and checkout/webhook orchestration
+├── internal-jobs/    # Authenticated scheduled automation endpoints
+└── common/           # Shared transport and authorization utilities
 ```
 
 **Rationale:**
@@ -353,7 +270,7 @@ src/
 - Easy testing with built-in utilities
 - Modular architecture ready for microservices extraction
 - REST API support (primary)
-- No API versioning initially (add when needed)
+- Business endpoints use the `/api/v1/` prefix
 
 ### 4. Stripe Payment Gateway with Connect Deferred
 
@@ -361,9 +278,12 @@ src/
 
 **Current Implementation:**
 
-- Single-provider Stripe gateway abstraction
-- Payment rows and webhook events persisted for replay-safe processing
-- Platform-level split payouts are not wired yet
+- Stripe gateway implements the application payment port
+- Multi-store carts create one order and PaymentIntent per store, paid sequentially
+- Payment rows and webhook events are persisted for replay-safe processing
+- Payment reconciliation and stale cleanup use transactional recovery operations
+- Checkout attempt/progress state is currently browser-local. Durable resume and stable provider-creation idempotency are active roadmap work
+- Platform-level split payouts and Stripe Connect onboarding remain deferred
 
 **Deferred Extension:**
 
@@ -394,11 +314,10 @@ src/
 
 **Use Cases:**
 
-- Order processing
-- Email notifications (`EmailSender` port → Resend/Console adapters, BullMQ job handlers with idempotency)
-- Payment reconciliation
-- Blockchain transaction monitoring
-- Inventory sync
+- Email notifications through shared handlers, the `EmailSender` port, and Resend/Console adapters
+- Payment reconciliation, low-stock alerts, and stale-order cleanup in queued environments
+- Demo scheduled jobs invoke the same application use cases directly
+- Blockchain monitoring and inventory synchronization remain planned/parked workloads
 
 **Rationale:**
 
@@ -412,7 +331,7 @@ src/
 
 **Architecture Pattern:**
 
-- API enqueues jobs to Redis via `BullMQQueue` adapter
+- Scale/Portainer API producers enqueue `ecomsaas-automation` jobs and `ecomsaas` email jobs via the `BullMQQueue` adapter
 - Standalone `backends/worker/` process consumes jobs via BullMQ Worker
 - Worker can run as `consumer`, `scheduler`, or `all` via `WORKER_MODE`
 - Scheduler mode uses croner for periodic jobs (payment reconciliation hourly, low-stock alerts daily, stale order cleanup daily)
@@ -444,60 +363,29 @@ src/
 
 ### Core Entities
 
-**User:**
+The source interfaces define the exact fields; this table summarizes their current
+responsibilities without duplicating a second schema.
 
-- id, email, role (vendor | customer)
-- profile (name, avatar, etc.)
-- Supabase auth integration
+| Entity                                                                                   | Current responsibility                                                                                                                  |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [UserAccount](../packages/domain/src/entities/identity/UserAccount.ts)                   | Business identity, role, account state, and notification preferences; authentication credentials remain in Supabase Auth                |
+| [VendorProfile](../packages/domain/src/entities/identity/VendorProfile.ts)               | Business information, user linkage, onboarding/verification state, and optional Connect identifier; Connect onboarding remains deferred |
+| [Store](../packages/domain/src/entities/Store.ts)                                        | Vendor-profile ownership, slug, contact/address information, store type, and active state                                               |
+| [Product](../packages/domain/src/entities/Product.ts)                                    | Store catalog entry, Money price, images, availability, optional inventory and variants; variant-selection UI remains deferred          |
+| [Order](../packages/domain/src/entities/Order.ts)                                        | User/store ownership, reference, line items, totals, payment summary, fulfillment, notes, and status                                    |
+| [Payment](../packages/domain/src/entities/Payment.ts)                                    | Provider-neutral payment ledger records linked to order and store                                                                       |
+| [Subscription and CustomerSubscription](../packages/domain/src/entities/Subscription.ts) | Recurring-plan and customer-instance domain contracts; recurring billing and customer subscription APIs remain planned                  |
 
-**Vendor:**
-
-- id, userId, businessInfo
-- stripeConnectAccountId
-- settings
-
-**Store:**
-
-- id, vendorId, slug, name, description
-- theme, branding
-- isActive
-
-**Product:**
-
-- id, storeId, name, description, price
-- inventory, images
-- type (physical | digital | subscription)
-
-**Order:**
-
-- id, customerId, storeId, status
-- items, subtotal, tax, total
-- paymentIntentId (Stripe)
-
-**Subscription:**
-
-- id, customerId, productId
-- status, billingCycle
-- stripeSubscriptionId
-
-**BlockchainWallet:**
-
-- id, userId, address
-- chain (polygon)
-
-**Token:**
-
-- id, name, symbol, contractAddress
-- storeId (if store-specific token)
+Blockchain wallets and tokens are parked concepts with no current domain entities.
+The existence of an entity field does not imply that every related workflow or API
+is implemented.
 
 ### Database Strategy
 
 - **Supabase PostgreSQL** as primary database
-- **Row Level Security (RLS)** for tenant isolation
-- **Migrations**: Supabase CLI wrapped in `packages/infrastructure/database`
-  - Abstraction layer allows future migration to different tools
-  - Centralized migration management
-  - Environment-aware (dev, staging, production)
+- **Row Level Security (RLS)** protects frontend user-session database access. API service-role repositories bypass RLS and require explicit API authentication and ownership checks.
+- **Migrations:** SQL files under `supabase/migrations`, applied with Supabase tooling or the documented operator procedure. `packages/infrastructure/database` provides client construction and shared serialization, not a migration CLI wrapper.
+- **Upgrade validation:** PostgreSQL regressions under `test/db` exercise original/current schemas, recovery function permissions, and supported notification client contracts.
 
 **Schema Organization (Clean Architecture):**
 
@@ -511,38 +399,35 @@ src/
 
 - **Infrastructure Layer** (per app): Database adapters
   - API: Supabase client with direct DB access
-  - Frontend: HTTP client calling API
+  - Frontend: HTTP clients plus Supabase SSR auth and some direct server-side reads
   - Adapters implement repository interfaces
-  - SQL schemas, queries, and ORM code here
+  - SQL schema and functions live under `supabase/migrations`; provider queries remain in adapters
 
 - **Contracts** (`packages/contracts/`): DTOs & API protocol types
-  - Shared across application and infrastructure layers
+  - Used by controllers and client transport adapters; application use cases do not import contracts
   - Depends on domain entities (inward-pointing dependency)
   - Request/response shapes, pagination, error types
 
 ## API Design
 
-### RESTful Conventions
+### Implemented Routes
 
+```text
+/health                              # HTTP health and optional Redis status
+/auth/me                             # Authenticated identity
+/api/v1/users/me                     # User profile
+/api/v1/vendors                      # Vendor profiles
+/api/v1/onboarding/store             # Vendor store onboarding
+/api/v1/stores                       # Store CRUD and discovery
+/api/v1/products                     # Product CRUD, catalog, upload URL generation
+/api/v1/orders                       # Customer order reads
+/api/v1/stores/:storeId/orders        # Store order placement/management
+/api/v1/stores/:storeId/checkout      # Per-store checkout
+/api/v1/webhooks/stripe               # Stripe webhook
+/internal/jobs/*                     # Authenticated scheduled automation
 ```
-/api/v1/
-├── /auth                       # Authentication
-├── /users                      # User management
-├── /vendors                    # Vendor profiles
-├── /stores                     # Store management
-├── /products                   # Product catalog
-├── /orders                     # Order management
-├── /subscriptions              # Subscription handling
-├── /payments                   # Payment processing
-├── /blockchain                 # Blockchain operations
-└── /webhooks                   # External webhooks (Stripe, etc.)
-```
 
-### API Versioning
-
-- Version in URL path: `/api/v1/`
-- Semantic versioning
-- Deprecation policy: 6 months notice
+Subscription, generic payment, and blockchain API modules remain planned. Business routes are versioned under `/api/v1`; health, auth identity, and internal automation have explicit separate paths. A formal public API deprecation policy remains future work.
 
 ### Authentication
 
@@ -553,14 +438,15 @@ src/
 
 ### Error Handling
 
-```typescript
+The global Nest exception filter returns a flat response with `statusCode`, `message`, `timestamp`, and `path`. Domain errors also include `code` and optional `details`.
+
+```json
 {
-  "error": {
-    "code": "PRODUCT_NOT_FOUND",
-    "message": "Product with id 123 not found",
-    "statusCode": 404,
-    "timestamp": "2026-01-22T10:00:00Z"
-  }
+  "statusCode": 404,
+  "message": "Product with id 123 not found",
+  "code": "NOT_FOUND",
+  "timestamp": "2026-12-04T10:00:00Z",
+  "path": "/api/v1/products/123"
 }
 ```
 
@@ -612,7 +498,7 @@ unversioned JSON clients require patched images before rollback. Follow the
 ### Current Security Measures
 
 - Supabase Auth for authentication (local JWT verification via `jose`)
-- HTTPS everywhere
+- TLS is configured in cloud reference infrastructure; live DNS/certificate activation still requires environment verification. Local development uses HTTP
 - Environment variable management via ConfigService with startup validation
 - Input validation (Zod schemas via `ZodValidationPipe`)
 - SQL injection prevention (Supabase PostgREST)
@@ -630,8 +516,8 @@ unversioned JSON clients require patched images before rollback. Follow the
   - Request-scoped auth context propagation for strict RLS (`auth.uid()`) flows
 - Security audit and penetration testing
 - PCI DSS compliance for payments
-- Regular dependency vulnerability scanning
-- WAF (Web Application Firewall)
+- Expand dependency vulnerability scanning beyond the current dependency-change CI audit
+- Validate the scale reference Cloud Armor policy in a deployed environment
 - Security headers (CSP, HSTS, etc.)
 - Data encryption at rest
 - Comprehensive audit logging
@@ -647,18 +533,22 @@ unversioned JSON clients require patched images before rollback. Follow the
 5. Run all apps: `pnpm dev`
 6. Access:
    - API: `http://localhost:3000`
-   - Vendor App: `http://localhost:3001`
-   - Marketplace: `http://localhost:3002`
+   - Vendor App: `http://localhost:3002`
+   - Marketplace: `http://localhost:3001`
 
 ### Environment Configuration
 
 **Principle:** Code remains identical across all environments; only secrets/config change
 
 ```
-.env.local                     # Local development
-.env.development               # Development environment
-.env.staging                   # Staging environment
-.env.production                # Production environment
+.env                           # Package-local defaults
+.env.local                     # Package-local overrides
+```
+
+Backend bootstrap loads `.env` and then `.env.local`; shell-provided values retain precedence. Environment-specific cloud values are injected through deployment configuration and the explicit secrets preload. Files such as `.env.staging` or `.env.production` are not automatically selected by backend bootstrap.
+
+```text
+portainer.env.example           # Template for Compose/Portainer stack variables
 ```
 
 **Secrets Management:**
@@ -671,39 +561,43 @@ unversioned JSON clients require patched images before rollback. Follow the
 
 **Local Development Infrastructure:**
 
-- Docker Compose for infrastructure services
-- Services included:
-  - PostgreSQL (if not using Supabase cloud)
-  - Redis (caching + queue)
-  - MinIO (S3-compatible storage)
-- Matches production services for consistency
-- Easy onboarding: `docker-compose up`
+- Root `docker-compose.yml` runs Redis and the standalone worker. It does not provision PostgreSQL, MinIO, or either frontend.
+- Supabase local services are managed separately with Supabase tooling; a configured hosted project is another option.
+- `docker-compose.ecomsaas.local.yml` is the Portainer/backend deployment stack for API, Redis, and worker.
+- Run the Next.js clients and API through workspace development commands when using the local development setup. Configure worker credentials before exercising database/provider-backed processors.
 
-### Testing Strategy
+### Testing and Verification
 
-- **Unit Tests:** Domain and application layers
-- **Integration Tests:** API endpoints
-- **E2E Tests:** Critical user flows
-- **Contract Tests:** API contracts
-- **Load Tests:** Performance validation
+- Unit tests cover domain rules, application workflows, adapters, and backend components.
+- API HTTP e2e tests run under `backends/api/test/e2e`.
+- PostgreSQL migration/recovery tests under `test/db` cover upgrade paths and supported notification contracts. The frozen earlier unversioned JSON client regression proves that it needs a patched v2 image before rollback.
+- CI starts actual API/worker container commands and exercises HTTP startup and Redis-backed work with synthetic external-service credentials.
+- Terraform checks initialize without a backend and validate all six stack layers. Delivery tests cover traffic promotion, digest verification, and rollback-pinned services.
+- Browser-level customer/vendor journeys, live cloud deployment/rollback proof, and measured load/capacity remain active roadmap work. Local checks do not establish production readiness.
 
-### Deployment Pipeline
+### Current Deployment Pipeline
 
+```mermaid
+flowchart TD
+  PR[Pull request] --> Checks[CI and Terraform checks]
+  Main[Push to main] --> MainCI[CI for exact main commit]
+  MainCI --> Deploy[Demo API deployment workflow]
+  Deploy --> Gate[Verify successful CI and current main SHA]
+  Gate --> Image[Build and publish API image]
+  Image --> Revision[Deploy immutable digest with zero traffic]
+  Revision --> Verify[Verify revision digest then promote traffic]
+  Verify --> Pins[Verify serving digest and update release pins]
 ```
-Commit → GitHub Actions → Build → Test → Deploy
-                            ↓
-                    Docker Images → Registry
-                            ↓
-                    Staging Environment
-                            ↓
-                    Manual Approval
-                            ↓
-                    Production Environment
-```
+
+[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) automatically deploys the demo API after successful main CI when cloud credentials/configuration are supplied. Manual dispatch also requires the current main commit and successful push CI. The workflow does not deploy the two clients, apply Terraform, or migrate the database. Scale and Portainer rollout remain explicit operator procedures.
+
+Prepare pending database migrations before allowing new backend images to deploy. Follow the [consumer-drain, migration, release-pair, and supported rollback procedure](../infra/terraform/README.md#backend-upgrade-and-rollback). Main CI success alone does not perform those operator steps.
+
+A staging-to-production promotion pipeline with manual approval is a future capability. Live IAM, DNS/TLS activation, environment health, and capacity evidence remain outstanding release-proof tasks. See the [active roadmap](IMPLEMENTATION_PLAN.md#active-delivery-milestones) for their acceptance criteria.
 
 ## Local Hosting Strategy (Alternative to GCP)
 
-**Alternative to GCP**: Use a local Docker registry + Portainer for lightweight deployments without cloud infrastructure costs.
+**Alternative to GCP**: Use a local Docker registry + Portainer to avoid additional cloud compute charges on an existing host. Hardware, electricity, registry hosting, and external services still have costs.
 
 ### How It Works
 
@@ -731,7 +625,7 @@ Compose CLI reads `portainer.env` through `--env-file`. Portainer reads the same
 ### Deployment Flow
 
 ```
-Build → Push to Registry → Portainer Pulls Image → Deploy via docker-compose.yml
+Build → Push to Registry → Portainer Pulls Image → Deploy via docker-compose.ecomsaas.local.yml
 ```
 
 This can avoid additional cloud compute charges on an existing host. Hardware, electricity, and external services still contribute to cost. The deployment includes the backend services. The two Next.js clients need separate hosting. See [deployment profiles, cost assumptions, and upgrades](../infra/terraform/README.md#deployment-profiles-and-costs).

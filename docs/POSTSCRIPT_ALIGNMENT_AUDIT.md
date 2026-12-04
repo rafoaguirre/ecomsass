@@ -2,7 +2,9 @@
 
 Date: 2026-06-05
 
-This audit reviews the repository as it exists today against the backend/platform expectations in the reference role. It is intentionally conservative: it credits only what is visible in code, tests, Docker/Terraform/CI config, and current docs.
+> **Historical snapshot, retained December 4, 2026.** This document records the June audit, including its scores, findings, test counts, and effort estimates. Use [the current implementation plan](IMPLEMENTATION_PLAN.md) for project status and delivery priorities, and [the deployment runbook](../infra/terraform/README.md#backend-upgrade-and-rollback) for current recovery procedures. December work added payment-recovery and notification-compatibility implementations, PostgreSQL upgrade/rollback regression coverage, and actual API/worker image startup checks. Revalidate individual June findings against current code before creating tasks from them. Live cloud proof, capacity measurements, and broader operational visibility remain outstanding.
+
+This audit reviewed the June 5 repository snapshot against the backend/platform expectations in the reference role. It credited only what was visible in code, tests, Docker/Terraform/CI config, and documentation at that time. The body below is preserved as historical evidence.
 
 ## Executive Summary
 

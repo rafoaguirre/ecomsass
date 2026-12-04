@@ -1,6 +1,6 @@
 # EcomSaaS
 
-A modern, scalable multi-tenant e-commerce platform enabling vendors to create and manage online stores with Stripe payments, clean architecture, and a pluggable payment gateway designed for future crypto integration.
+A multi-tenant TypeScript e-commerce platform enabling vendors to create and manage online stores with Supabase authentication, Stripe payments, and shared domain and application layers.
 
 > **Portfolio Project**: This project demonstrates modern full-stack development practices, clean architecture, monorepo organization, and integration of production technologies including TypeScript, NestJS, Next.js, Supabase, and Stripe.
 
@@ -17,6 +17,8 @@ A modern, scalable multi-tenant e-commerce platform enabling vendors to create a
 - A roadmap that intentionally extends into AI-assisted operations, storefront tooling, analytics, and production readiness work
 
 ## 🏛️ Architecture At a Glance
+
+This diagram shows the queue-enabled runtime used by the scale and Portainer profiles. The GCP demo uses Cloud Scheduler to invoke application use cases through authenticated API endpoints, with Redis and the persistent worker omitted. Both Next.js clients need separate hosting. See the [deployment profiles and cost limits](infra/terraform/README.md#deployment-profiles-and-costs).
 
 ```mermaid
 flowchart LR
@@ -42,9 +44,9 @@ flowchart LR
 
 ## ✨ Key Features
 
-- **Multi-Tenant Stores**: Vendors create branded stores accessible via subdomains
+- **Multi-Tenant Stores**: Vendors manage stores accessible through `/stores/[slug]`; custom subdomain routing remains planned
 - **Marketplace**: Central discovery platform for all vendor stores
-- **Multi-Vendor Cart**: Customers shop from multiple stores in one transaction
+- **Multi-Vendor Cart**: Customers shop across stores, with a separate order and payment per store
 - **Stripe Payments**: Payment processing with provider-neutral gateway abstraction
 - **Clean Architecture**: Shared domain and application layers with ports & adapters
 - **Security Hardening**: Auth guards, ownership verification, body size limits, config validation
@@ -52,40 +54,46 @@ flowchart LR
 
 ## 📋 What's Implemented
 
-> See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the full roadmap with deliverable checklists.
+> See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for current delivery milestones and the detailed backlog. Implemented core slices below describe available code. Browser journey proof, live deployment verification, and production-readiness criteria remain separate deliverables.
 
-### ✅ Complete
+### ✅ Implemented Core Slices
 
-| Phase                         | Description                                         | Highlights                                                                                                                                                                                                                       |
-| ----------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **0 — Foundation**            | Shared packages, domain models, infrastructure      | DDD entities (Store, Product, Order, Subscription), value objects (Money, Address), 280+ domain tests, shared validation (Zod), infrastructure adapters (cache, queue, storage, logger), shared UI library (shadcn + Tailwind)   |
-| **1 — API Foundation**        | NestJS API with Supabase auth & database            | Supabase JWT auth, repository pattern, service-role Supabase access, stores slug endpoint, e2e test framework                                                                                                                    |
-| **2 — Core Backend**          | Full CRUD APIs for stores, products, users, vendors | Store management, product catalog, user/vendor management, search & filtering, S3 storage adapter, security hardening (CORS, Helmet, rate limiting)                                                                              |
-| **3 — Frontend Auth**         | Supabase SSR auth for both frontends                | Login/register (vendor + storefront), session middleware, API client with token injection, shared UI components wired in                                                                                                         |
-| **4 — Vendor Dashboard**      | Full vendor management experience                   | 2-step onboarding wizard, dashboard with stats, product CRUD (create/edit/delete), store settings (general/contact/address), shared TagInput component                                                                           |
-| **5 — Marketplace**           | Storefront discovery and shopping                   | Store listing & detail pages, product catalog with search, product detail, multi-vendor cart with Zustand                                                                                                                        |
-| **6 — Orders & Payments**     | Checkout flow with Stripe                           | Multi-step checkout (review → shipping → payment), Stripe PaymentIntent integration, order placement & confirmation via webhooks, order management API, atomic order persistence                                                 |
-| **7.0 — Package Audit**       | Dependency and build health                         | Audit all workspace packages, fix version mismatches, ensure clean builds                                                                                                                                                        |
-| **7.1 — Code Quality**        | Standards compliance and hardening                  | OwnershipVerifier extraction, payment provider abstraction (web3 prep), durable webhook idempotency, atomic stock reservation, shared `@ecomsaas/api-client`, onboarding API routing, security hardening, config hygiene         |
-| **7.2 — Redis + BullMQ**      | Production queue/cache infrastructure               | RedisCache (ioredis) + BullMQQueue adapters, Docker Compose with Redis, Bull Board admin UI with Basic Auth, health check with Redis status, graceful in-memory fallback                                                         |
-| **7.3 — Email Notifications** | Email infrastructure & notifications                | EmailSender port, Resend + Console adapters, HTML templates (order confirmation, status update), BullMQ job handlers, durable notification-delivery idempotency, EmailModule with graceful fallback                              |
-| **7.4 — Background Worker**   | Worker process and scheduled job plumbing           | Standalone Node.js worker, BullMQ consumers, explicit `consumer`/`scheduler` runtime modes, graceful shutdown, Docker Compose service, and all three scheduled processors now run end-to-end through application-layer use cases |
+| Phase                         | Description                                         | Highlights                                                                                                                                                                                                                           |
+| ----------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **0 — Foundation**            | Shared packages, domain models, infrastructure      | DDD entities (Store, Product, Order, Subscription), value objects (Money, Address), domain regression tests, shared validation (Zod), infrastructure adapters (cache, queue, storage, logger), shared UI library (shadcn + Tailwind) |
+| **1 — API Foundation**        | NestJS API with Supabase auth & database            | Supabase JWT auth, repository pattern, service-role Supabase access, stores slug endpoint, e2e test framework                                                                                                                        |
+| **2 — Core Backend**          | Full CRUD APIs for stores, products, users, vendors | Store management, product catalog, user/vendor management, search & filtering, S3 storage adapter, security hardening (CORS, Helmet, rate limiting)                                                                                  |
+| **3 — Frontend Auth**         | Supabase SSR auth for both frontends                | Login/register (vendor + storefront), session middleware, API client with token injection, shared UI components wired in                                                                                                             |
+| **4 — Vendor Dashboard**      | Full vendor management experience                   | 2-step onboarding wizard, dashboard with stats, product CRUD (create/edit/delete), store settings (general/contact/address), shared TagInput component                                                                               |
+| **5 — Marketplace**           | Storefront discovery and shopping                   | Store listing & detail pages, product catalog with search, product detail, multi-vendor cart with Zustand                                                                                                                            |
+| **6 — Orders & Payments**     | Checkout flow with Stripe                           | Multi-step checkout (review → shipping → payment), Stripe PaymentIntent integration, order placement & confirmation via webhooks, order management API, atomic order persistence                                                     |
+| **7.0 — Package Audit**       | Dependency and build health                         | Audit all workspace packages, fix version mismatches, ensure clean builds                                                                                                                                                            |
+| **7.1 — Code Quality**        | Architecture guardrails and hardening               | OwnershipVerifier extraction, provider-neutral payment port, durable webhook idempotency, atomic stock reservation, shared `@ecomsaas/api-client`, onboarding API routing, security hardening, config hygiene                        |
+| **7.2 — Redis + BullMQ**      | Queue/cache adapters and local runtime              | RedisCache (ioredis) + BullMQQueue adapters, Docker Compose with Redis, Bull Board admin UI with Basic Auth, health check with Redis status, graceful in-memory fallback                                                             |
+| **7.3 — Email Notifications** | Email infrastructure & notifications                | EmailSender port, Resend + Console adapters, HTML templates (order confirmation, status update), shared API/worker job handlers, durable delivery claims and retries, EmailModule with graceful fallback                             |
+| **7.4 — Background Worker**   | Worker process and scheduled job plumbing           | Standalone Node.js worker, BullMQ consumers, explicit `consumer`/`scheduler` runtime modes, graceful shutdown, Docker Compose service, and all three scheduled processors now run end-to-end through application-layer use cases     |
+| **Deployment and Recovery**   | Backend packaging, migration, and rollback tooling  | Actual container startup checks, separate automation/email queues, atomic placement and payment recovery, versioned notification leases, prior-schema upgrade tests, and documented supported rollback targets                       |
 
 ### 🔜 Selected Next Priorities
 
-These are the next highest-value roadmap slices for the portfolio narrative. They are priority-based, not listed in strict phase-number order. See [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) for the full phased sequence, including Phases 9 and 10.
+The December 2026 rebaseline prioritizes completing and proving the commerce journey. The [implementation plan](docs/IMPLEMENTATION_PLAN.md) defines acceptance criteria and dependencies. Milestones replace the old week-based schedule; calendar estimates require current availability and measured progress.
 
-| Phase                               | Description                                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------ |
-| **10.5 — Low-Idle Worker Redesign** | Finish the worker split and keep the BullMQ consumer optional by environment                     |
-| **8 — AI Vendor Copilot**           | Safe tool-driven assistant for store management, drafting, and approved actions                  |
-| **11.1 — New Relic Foundation**     | Parallel track: core traces, browser monitoring, worker instrumentation, and operator dashboards |
+| Milestone                                                | Outcome                                                                                                                                          |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **M1 — Release proof**                                   | Verify one low-cost deployment, rehearse the supported database/image upgrade and rollback, and record a browser checkout-to-fulfillment journey |
+| **M2 — Resumable checkout**                              | Persist checkout attempts, safely retry per-store creation, and resume after refresh or partial payment                                          |
+| **M3 — Operational visibility and measured performance** | Correlate requests and jobs, expose actionable failures, strengthen critical security coverage, and measure checkout/order-list performance      |
+| **M4 — Commerce demo and bounded copilot**               | Polish customer/vendor flows and currency-correct metrics, then ship a tenant-scoped read-only copilot with repeatable evaluations               |
+
+Retain Supabase authentication, the modular API and worker, and the existing deployment profiles. Full storefront publishing, broad analytics/realtime expansion, AI write actions, and blockchain remain later backlog. Remaining worker cleanup is scoped to a demonstrated runtime need.
 
 ## 🚧 Current Limitations / Next Steps
 
-- Background worker automation is implemented, but deployment/runtime validation is still thinner than the code and Terraform shape suggest.
-- The AI vendor copilot, analytics flows, and observability expansion are planned roadmap items rather than finished product surfaces.
-- Infrastructure automation exists for both low-cost and scale-oriented GCP reference paths, but it still needs deeper deployment proof, environment hardening, and production-operations maturity.
+- Actual API/worker image startup and database recovery paths have local regression coverage using synthetic external-service credentials. Live GCP IAM, DNS/TLS activation, deployed health, and capacity remain environment verification work.
+- Multi-store checkout creates sessions sequentially and keeps progress in component state. Durable resume, duplicate-submission protection across checkout retries, and browser failure-path coverage remain M2 work.
+- Vendor dashboard counts and revenue use live data. Revenue currently aggregates amounts and formats them as USD; currency-correct reporting and richer analytics remain unfinished.
+- The AI vendor copilot, storefront publishing, realtime expansion, and application-level observability remain roadmap items. Tracing abstractions alone do not provide end-to-end operational visibility.
+- Deployment profiles package the backend. Client hosting and external services need separate configuration, and free allowances do not guarantee a zero-cost installation. The scale profile has an idle cost floor and a single persistent worker.
 - The platform is suitable for portfolio review and architectural discussion, but it is not yet represented as production-audited software.
 
 ## 🏗️ Architecture

@@ -13,6 +13,13 @@ Use `docs/AGENT_GUIDE.md` as the primary instruction source for this repository.
    - `packages/domain/.github/copilot-instructions.md`
    - `packages/contracts/.github/copilot-instructions.md`
 
+## Current Delivery Context
+
+- Follow the December 2026 milestones in [the implementation plan](../docs/IMPLEMENTATION_PLAN.md). Prioritize release proof, durable resumable checkout, operational visibility and measured performance, then a polished commerce demo and bounded read-only copilot.
+- Keep Supabase authentication, the modular API and worker, and the existing deployment profiles. Scope architecture improvements to an active feature or a demonstrated operational need.
+- Actual image startup and PostgreSQL upgrade/rollback regressions exist. Live cloud deployment, browser journey, recovery rehearsal, and capacity evidence remain separate verification work.
+- Treat phase numbers as backlog organization. The historical week schedule and June alignment audit do not define current delivery dates or open findings.
+
 ## Copilot-Specific Expectations
 
 - Prefer minimal, scoped changes over large speculative scaffolding.
