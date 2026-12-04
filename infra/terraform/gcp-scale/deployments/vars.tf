@@ -4,6 +4,10 @@ variable "project_id" {
 
 variable "environment" {
   type = string
+  validation {
+    condition     = contains(["dev", "stage", "prod"], var.environment)
+    error_message = "environment must be dev, stage, or prod."
+  }
 }
 
 variable "region" {
@@ -48,8 +52,8 @@ variable "infisical_project_id" {
 
 variable "infisical_environment" {
   type        = string
-  default     = "prod"
-  description = "Infisical environment slug used by the runtime bootstrap."
+  default     = null
+  description = "Optional Infisical environment slug override. Defaults to the deployment environment. Use a separately scoped machine identity for each environment."
 }
 
 variable "infisical_secret_path" {
@@ -150,6 +154,12 @@ variable "enable_binary_authorization" {
   type        = bool
   default     = false
   description = "Enable Binary Authorization attestor + enforce policy for this project. Kept opt-in until CI image attestation is configured end-to-end."
+}
+
+variable "manage_org_policies" {
+  type        = bool
+  default     = true
+  description = "Manage project organization-policy overrides using organization-scoped permissions. Set false for a fresh org-less project or external policy management. Keep true for existing managed policies until ownership is deliberately transferred."
 }
 
 variable "binary_authorization_signer_public_key_pem" {

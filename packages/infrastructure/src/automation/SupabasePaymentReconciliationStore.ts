@@ -2,64 +2,57 @@ import type {
   PaymentReconciliationSaveOutcome,
   PaymentReconciliationStore,
 } from '@ecomsaas/application/ports';
-import { OrderStatus, PaymentStatus, type OrderModel, type Payment } from '@ecomsaas/domain';
+import type { OrderModel, Payment } from '@ecomsaas/domain';
 import {
   type PersistedOrderRow,
-  isDuplicateProviderEventError,
   serializePaymentForInsert,
   serializeOrderForSave,
   type SupabaseClient,
   toOrderModel,
 } from '../database';
 
-const RECONCILABLE_ORDER_STATUSES = [
-  OrderStatus.Placed,
-  OrderStatus.Confirmed,
-  OrderStatus.Processing,
-  OrderStatus.Packed,
-  OrderStatus.InTransit,
-] as const;
-
-const RECONCILABLE_PAYMENT_STATUSES = new Set<PaymentStatus>([
-  PaymentStatus.Pending,
-  PaymentStatus.Initiated,
-  PaymentStatus.Processing,
-]);
-
 export class SupabasePaymentReconciliationStore implements PaymentReconciliationStore {
   constructor(private readonly supabase: SupabaseClient) {}
 
-  async findOrdersNeedingReconciliation(): Promise<OrderModel[]> {
+  async findOrdersNeedingReconciliation(after?: {
+    createdAt: Date;
+    id: string;
+  }): Promise<OrderModel[]> {
     const { data, error } = await this.supabase
-      .from('orders')
-      .select('*, order_items(*)')
-      .in('status', [...RECONCILABLE_ORDER_STATUSES])
-      .order('created_at', { ascending: true })
-      .returns<PersistedOrderRow[]>();
+      .rpc('find_orders_needing_payment_reconciliation', {
+        p_limit: 100,
+        p_after_created_at: after?.createdAt.toISOString() ?? null,
+        p_after_id: after?.id ?? null,
+      })
+      .overrideTypes<PersistedOrderRow[], { merge: false }>();
 
     if (error) {
       throw new Error(`Failed to query orders for payment reconciliation: ${error.message}`);
     }
 
-    return (data ?? [])
-      .map((row) => toOrderModel(row))
-      .filter(
-        (order) =>
-          order.payment.provider === 'stripe' &&
-          Boolean(order.payment.providerPaymentId) &&
-          RECONCILABLE_PAYMENT_STATUSES.has(order.payment.status)
-      );
+    // The ungenerated RPC schema cannot infer SETOF jsonb's array cardinality.
+    // Check the boundary as well as overriding its concrete persisted row type.
+    const rows = data ?? [];
+    if (!Array.isArray(rows)) {
+      throw new Error('Invalid payment reconciliation candidate result');
+    }
+    return rows.map((row: PersistedOrderRow) => toOrderModel(row));
   }
 
-  async saveOrder(
+  async savePaymentOutcome(
     order: OrderModel,
-    expectedStatus: OrderStatus
+    expectedOrder: OrderModel,
+    payment: Payment
   ): Promise<PaymentReconciliationSaveOutcome> {
-    const { orderPayload, itemPayloads } = serializeOrderForSave(order);
-    const { error } = await this.supabase.rpc('save_order_atomic', {
-      p_order: orderPayload,
-      p_items: itemPayloads,
-      p_expected_status: expectedStatus,
+    const { orderPayload } = serializeOrderForSave(order);
+    const { error } = await this.supabase.rpc('reconcile_payment_outcome', {
+      p_order_id: order.id,
+      p_expected_status: expectedOrder.status,
+      p_expected_payment_status: expectedOrder.payment.status,
+      p_provider_payment_id: expectedOrder.payment.providerPaymentId,
+      p_next_status: order.status,
+      p_payment: serializePaymentForInsert(payment),
+      p_notes: (orderPayload.notes as unknown[]).slice(expectedOrder.notes.length),
     });
 
     if (error) {
@@ -71,19 +64,5 @@ export class SupabasePaymentReconciliationStore implements PaymentReconciliation
     }
 
     return 'saved';
-  }
-
-  async recordPayment(payment: Payment): Promise<void> {
-    const { error } = await this.supabase
-      .from('payments')
-      .insert(serializePaymentForInsert(payment));
-
-    if (error) {
-      if (isDuplicateProviderEventError(payment, error)) {
-        return;
-      }
-
-      throw new Error(`Failed to record reconciled payment: ${error.message}`);
-    }
   }
 }

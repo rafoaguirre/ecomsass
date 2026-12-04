@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const source = (path) => readFileSync(new URL(`../terraform/${path}`, import.meta.url), 'utf8');
+
+// These offline policy checks protect cross-module wiring. They complement
+// terraform validate/plan; they cannot replace a provider-backed deployment.
+test('deployment identity requires an ordinary workflow claim and an explicit ref', () => {
+  const identity = source('modules/workload_identity_github/main.tf');
+  assert.match(identity, /"attribute\.workflow_ref"\s*=\s*"assertion\.workflow_ref"/);
+  assert.doesNotMatch(identity, /job_workflow_ref/);
+  assert.match(identity, /condition\s*=\s*length\(var\.allowed_refs\) > 0/);
+  for (const stack of ['gcp', 'gcp-scale']) {
+    const variables = source(`${stack}/access/vars.tf`);
+    assert.match(
+      variables,
+      /variable "github_allowed_refs"\s*\{[^}]*default\s*=\s*\["refs\/heads\/main"\]/
+    );
+    assert.match(source(`${stack}/access/main.tf`), /deploy\.yml@refs\/heads\/main/);
+  }
+});
+
+test('sensitive secret payloads cannot determine resource identity or membership', () => {
+  const secrets = source('modules/secret_manager/main.tf');
+  assert.match(secrets, /for_each\s*=\s*var\.secret_names/);
+  assert.match(secrets, /for_each\s*=\s*var\.initial_secret_names/);
+  assert.doesNotMatch(secrets, /for_each\s*=.*(?:length\(|initial_secret_values)/);
+  assert.match(secrets, /secret_data\s*=\s*var\.initial_secret_values\[each\.key\]/);
+  for (const stack of ['gcp', 'gcp-scale']) {
+    const values = source(`${stack}/data/main.tf`);
+    assert.match(
+      values,
+      /initial_secret_names\s*=\s*\["INFISICAL_CLIENT_ID", "INFISICAL_CLIENT_SECRET"\]/
+    );
+    assert.match(values, /initial_secret_values\s*=\s*\{/);
+  }
+});
+
+test('demo custom Host is registered and uses DNS-only Google domain routing', () => {
+  const demo = source('gcp/deployments/main.tf');
+  assert.match(demo, /resource "google_cloud_run_domain_mapping" "api"/);
+  assert.match(demo, /route_name\s*=\s*module\.api\.name/);
+  assert.match(demo, /value\s*=\s*"ghs\.googlehosted\.com"/);
+  assert.match(demo, /proxied\s*=\s*false/);
+});
+
+test('scale TLS renews through DNS authorization behind the proxy', () => {
+  const lb = source('modules/https_lb_cloud_run/main.tf');
+  const scale = source('gcp-scale/deployments/main.tf');
+  assert.doesNotMatch(lb, /resource "google_compute_managed_ssl_certificate"/);
+  assert.match(
+    lb,
+    /dns_authorizations\s*=\s*\[for authorization in google_certificate_manager_dns_authorization\.this/
+  );
+  assert.match(lb, /certificate_map\s*=\s*"\/\/certificatemanager\.googleapis\.com\//);
+  assert.match(scale, /for_each\s*=\s*module\.api_lb\.dns_authorization_records/);
+  assert.match(scale, /content\s*=\s*trimsuffix\(each\.value\.data, "\."\)/);
+  assert.match(scale, /proxied\s*=\s*false/);
+  assert.doesNotMatch(scale, /effective_server_tls_policy_id\s*=\s*coalesce\(/);
+});
+
+test('worker configuration changes trigger an instance replacement', () => {
+  const worker = source('modules/vm_docker_host/main.tf');
+  assert.match(worker, /metadata_startup_script\s*=\s*local\.startup_script/);
+  assert.doesNotMatch(worker, /^\s*startup-script\s*=/m);
+  assert.match(worker, /startup_script = templatefile/);
+  assert.match(
+    source('modules/vm_docker_host/startup.sh.tftpl'),
+    /if secret_value=.*gcloud secrets versions access/
+  );
+  assert.match(source('gcp-scale/deployments/main.tf'), /QUEUE_NAME\s*=\s*"ecomsaas-automation"/);
+});
+
+test('Cloudflare clients receive separate rate-limit budgets', () => {
+  const lb = source('modules/https_lb_cloud_run/main.tf');
+  assert.match(lb, /user_ip_request_headers\s*=\s*\["CF-Connecting-IP"\]/);
+  assert.match(lb, /enforce_on_key\s*=\s*"USER_IP"/);
+  assert.match(lb, /src_ip_ranges = rule\.value\.ranges/);
+});
+
+test('uptime alert fires on failed probes, and stays quiet for healthy probes', () => {
+  const alerts = source('modules/observability/main.tf');
+  const uptime = alerts.slice(alerts.indexOf('resource "google_monitoring_alert_policy" "uptime"'));
+  const comparison = uptime.match(/comparison\s*=\s*"([^"]+)"/)[1];
+  const threshold = Number(uptime.match(/threshold_value\s*=\s*([\d.]+)/)[1]);
+  assert.match(uptime, /cross_series_reducer\s*=\s*"REDUCE_COUNT_FALSE"/);
+  const fires = (probes) => {
+    const failed = probes.filter((passed) => !passed).length;
+    return comparison === 'COMPARISON_GT' ? failed > threshold : failed < threshold;
+  };
+  assert.equal(fires([true, true, true]), false);
+  assert.equal(fires([true, false, true]), true);
+  assert.equal(fires([false, false, false]), true);
+});
+
+test('scheduler retries remain available after the longest notification lease expires', () => {
+  for (const stack of ['gcp', 'gcp-scale']) {
+    const deployment = source(`${stack}/deployments/main.tf`);
+    const retryCount = Number(deployment.match(/retry_count\s*=\s*(\d+)/)[1]);
+    const minimumBackoff = Number(deployment.match(/min_backoff_duration\s*=\s*"(\d+)s"/)[1]);
+    const maximumBackoff = Number(deployment.match(/max_backoff_duration\s*=\s*"(\d+)s"/)[1]);
+    const retryDuration = Number(deployment.match(/max_retry_duration\s*=\s*"(\d+)s"/)[1]);
+    assert.ok(retryCount > 0 && retryCount <= 5, 'Google accepts at most five retries');
+    assert.equal(minimumBackoff, maximumBackoff, 'fixed spacing makes lease coverage explicit');
+    const attemptsAt = Array.from({ length: retryCount }, (_, i) => (i + 1) * minimumBackoff);
+    assert.ok(attemptsAt.some((seconds) => seconds > 900 && seconds <= retryDuration));
+  }
+});
+
+test('access bootstrap uses valid service-account roles', () => {
+  const bootstrap = readFileSync(
+    new URL('../scripts/bootstrap_tfc_gcp.sh', import.meta.url),
+    'utf8'
+  );
+  assert.doesNotMatch(bootstrap, /roles\/iam\.serviceAccountIamAdmin/);
+  assert.match(bootstrap, /roles\/iam\.serviceAccountAdmin/);
+});
+
+test('scale defaults secret selection to its own deployment environment', () => {
+  assert.match(
+    source('gcp-scale/deployments/main.tf'),
+    /INFISICAL_ENVIRONMENT\s*=\s*coalesce\(var\.infisical_environment, var\.environment\)/
+  );
+  assert.match(
+    source('gcp-scale/deployments/vars.tf'),
+    /variable "infisical_environment"\s*\{[^}]*default\s*=\s*null/
+  );
+});
+
+test('registry retention deletes old tagged releases and protects current deployment pins', () => {
+  const registry = source('modules/artifact_registry/main.tf');
+  assert.match(registry, /action\s*=\s*"DELETE"[\s\S]*?tag_state\s*=\s*"ANY"/);
+  assert.match(registry, /older_than\s*=\s*"2592000s"/);
+  assert.match(registry, /tag_prefixes\s*=\s*\["deployed-", "rollback-"\]/);
+});
+
+test('demo CI owns image drift while scale Terraform retains image rollout control', () => {
+  assert.match(
+    source('gcp/deployments/main.tf'),
+    /source = "..\/..\/modules\/cloud_run_service_ci"/
+  );
+  assert.match(
+    source('modules/cloud_run_service_ci/main.tf'),
+    /ignore_changes = \[template\[0\]\.containers\[0\]\.image\]/
+  );
+  assert.doesNotMatch(source('modules/cloud_run_service/main.tf'), /ignore_changes/);
+  assert.match(
+    source('gcp-scale/deployments/main.tf'),
+    /source = "..\/..\/modules\/cloud_run_service"/
+  );
+});
+
+test('scale Binary Authorization opt-in enables the Cloud Run admission policy', () => {
+  assert.match(
+    source('gcp-scale/deployments/main.tf'),
+    /binary_authorization_enabled\s*=\s*var\.enable_binary_authorization/
+  );
+  assert.match(
+    source('modules/cloud_run_service/main.tf'),
+    /dynamic "binary_authorization"[\s\S]*?use_default = true/
+  );
+});

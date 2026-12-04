@@ -43,7 +43,9 @@ module "bootstrap_secrets" {
     stack = "gcp"
     env   = "demo"
   }
-  secrets = {
+  secret_names         = ["INFISICAL_CLIENT_ID", "INFISICAL_CLIENT_SECRET"]
+  initial_secret_names = ["INFISICAL_CLIENT_ID", "INFISICAL_CLIENT_SECRET"]
+  initial_secret_values = {
     "INFISICAL_CLIENT_ID"     = var.infisical_client_id
     "INFISICAL_CLIENT_SECRET" = var.infisical_client_secret
   }

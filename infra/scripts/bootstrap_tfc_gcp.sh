@@ -35,6 +35,9 @@ Required:
 
 Optional:
   --project-id ID                 GCP project ID. Defaults to the project part of the service account email.
+  --organization-id ID            Optional parent organization for organization-policy administration.
+                                  Allowed with scale-deployments or scale-shared. The role is
+                                  granted at organization scope after project ancestry is checked.
   --tfc-org NAME                  Terraform Cloud organization. Default: rafoaguirre
   --workspace NAME                Allowed Terraform Cloud workspace. Repeatable.
   --workspace-file PATH           File containing one allowed workspace name per line.
@@ -200,7 +203,6 @@ role_profile_roles() {
       printf '%s\n' \
         "roles/serviceusage.serviceUsageAdmin" \
         "roles/iam.serviceAccountAdmin" \
-        "roles/iam.serviceAccountIamAdmin" \
         "roles/resourcemanager.projectIamAdmin" \
         "roles/iam.workloadIdentityPoolAdmin"
       ;;
@@ -219,7 +221,6 @@ role_profile_roles() {
       printf '%s\n' \
         "roles/serviceusage.serviceUsageAdmin" \
         "roles/iam.serviceAccountAdmin" \
-        "roles/iam.serviceAccountIamAdmin" \
         "roles/resourcemanager.projectIamAdmin" \
         "roles/iam.workloadIdentityPoolAdmin" \
         "roles/artifactregistry.admin" \
@@ -232,7 +233,6 @@ role_profile_roles() {
       printf '%s\n' \
         "roles/serviceusage.serviceUsageAdmin" \
         "roles/iam.serviceAccountAdmin" \
-        "roles/iam.serviceAccountIamAdmin" \
         "roles/resourcemanager.projectIamAdmin" \
         "roles/iam.workloadIdentityPoolAdmin"
       ;;
@@ -257,8 +257,8 @@ role_profile_roles() {
         "roles/monitoring.editor" \
         "roles/logging.configWriter" \
         "roles/storage.admin" \
-        "roles/orgpolicy.policyAdmin" \
         "roles/binaryauthorization.policyEditor" \
+        "roles/binaryauthorization.attestorsEditor" \
         "roles/containeranalysis.notes.editor" \
         "roles/certificatemanager.editor" \
         "roles/networksecurity.admin"
@@ -267,7 +267,6 @@ role_profile_roles() {
       printf '%s\n' \
         "roles/serviceusage.serviceUsageAdmin" \
         "roles/iam.serviceAccountAdmin" \
-        "roles/iam.serviceAccountIamAdmin" \
         "roles/resourcemanager.projectIamAdmin" \
         "roles/iam.workloadIdentityPoolAdmin" \
         "roles/artifactregistry.admin" \
@@ -285,8 +284,8 @@ role_profile_roles() {
         "roles/monitoring.editor" \
         "roles/logging.configWriter" \
         "roles/storage.admin" \
-        "roles/orgpolicy.policyAdmin" \
         "roles/binaryauthorization.policyEditor" \
+        "roles/binaryauthorization.attestorsEditor" \
         "roles/containeranalysis.notes.editor" \
         "roles/certificatemanager.editor" \
         "roles/networksecurity.admin"
@@ -325,6 +324,7 @@ managed_roles_catalog() {
 }
 
 PROJECT_ID=""
+ORGANIZATION_ID=""
 SERVICE_ACCOUNT_EMAIL=""
 TFC_ORG="$DEFAULT_TFC_ORG"
 POOL_ID="$DEFAULT_POOL_ID"
@@ -345,6 +345,11 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --project-id)
       PROJECT_ID="$2"
+      shift 2
+      ;;
+    --organization-id)
+      [[ $# -ge 2 && -n "$2" ]] || fail "--organization-id requires a numeric ID"
+      ORGANIZATION_ID="$2"
       shift 2
       ;;
     --service-account-email)
@@ -424,6 +429,14 @@ require_command cksum
 [[ -n "$ROLE_PROFILE" ]] || fail "--role-profile is required. Use a layer-specific profile; shared profiles are break-glass only."
 [[ "$SERVICE_ACCOUNT_EMAIL" == *@*.iam.gserviceaccount.com ]] || fail "Service account email must look like name@project-id.iam.gserviceaccount.com"
 
+if [[ -n "$ORGANIZATION_ID" ]]; then
+  [[ "$ORGANIZATION_ID" =~ ^[0-9]+$ ]] || fail "--organization-id must be numeric"
+  case "$ROLE_PROFILE" in
+    scale-deployments|scale-shared) ;;
+    *) fail "--organization-id requires scale-deployments or scale-shared" ;;
+  esac
+fi
+
 case "$ROLE_PROFILE" in
   demo-shared|scale-shared)
     [[ "$ALLOW_SHARED_ROLE_PROFILE" == "true" ]] || fail "${ROLE_PROFILE} is a shared union profile and is rejected by default. Use a layer-specific --role-profile or pass --allow-shared-role-profile for break-glass use only."
@@ -462,11 +475,18 @@ while IFS= read -r role; do
 done < <(role_profile_roles "$ROLE_PROFILE")
 
 for role in "${EXTRA_ROLES[@]-}"; do
+  [[ -n "$role" ]] || continue
+  [[ "$role" != "roles/orgpolicy.policyAdmin" ]] || fail "roles/orgpolicy.policyAdmin requires --organization-id and cannot be a project --role"
   unique_append "$role" PROJECT_ROLES
 done
 
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 [[ -n "$PROJECT_NUMBER" ]] || fail "Unable to resolve project number for $PROJECT_ID"
+
+if [[ -n "$ORGANIZATION_ID" ]]; then
+  project_organization="$(gcloud projects get-ancestors "$PROJECT_ID" --filter='type=organization' --format='value(id)')"
+  [[ "$project_organization" == "$ORGANIZATION_ID" ]] || fail "Project $PROJECT_ID is not in organization $ORGANIZATION_ID"
+fi
 
 readonly PROJECT_ID
 readonly PROJECT_NUMBER
@@ -566,12 +586,23 @@ if [[ "$RECONCILE_WORKSPACE_BINDINGS" == "true" ]]; then
 fi
 
 for role in "${PROJECT_ROLES[@]-}"; do
+  [[ -n "$role" ]] || continue
   log "Granting project role ${role}"
   run gcloud projects add-iam-policy-binding "$PROJECT_ID" \
     --member="serviceAccount:${SERVICE_ACCOUNT_EMAIL}" \
     --role="$role" \
     --quiet
 done
+
+if [[ -n "$ORGANIZATION_ID" ]]; then
+  log "Granting organization-policy administration on organization ${ORGANIZATION_ID}"
+  run gcloud organizations add-iam-policy-binding "$ORGANIZATION_ID" \
+    --member="serviceAccount:${SERVICE_ACCOUNT_EMAIL}" \
+    --role="roles/orgpolicy.policyAdmin" \
+    --quiet
+elif [[ "$ROLE_PROFILE" == "scale-deployments" || "$ROLE_PROFILE" == "scale-shared" ]]; then
+  log "Organization-policy administration requires a separate organization grant. Set manage_org_policies=false only for a fresh project with externally managed or unavailable organization policies."
+fi
 
 if [[ "$RECONCILE_PROJECT_ROLES" == "true" ]]; then
   declare -a MANAGED_ROLE_CATALOG=()

@@ -1,43 +1,43 @@
 import type {
   StaleOrderCancellationOutcome,
   StaleOrderCleanupStore,
+  FindStaleOrdersInput,
 } from '@ecomsaas/application/ports';
-import { OrderStatus, type OrderModel } from '@ecomsaas/domain';
-import {
-  type PersistedOrderRow,
-  serializeOrderForSave,
-  type SupabaseClient,
-  toOrderModel,
-} from '../database';
+import { STALE_ORDER_BATCH_SIZE } from '@ecomsaas/application/ports';
+import type { OrderModel } from '@ecomsaas/domain';
+import { type PersistedOrderRow, type SupabaseClient, toOrderModel } from '../database';
 
 export class SupabaseStaleOrderCleanupStore implements StaleOrderCleanupStore {
   constructor(private readonly supabase: SupabaseClient) {}
 
-  async findStaleOrders(input: { placedBefore: Date }): Promise<OrderModel[]> {
+  async findStaleOrders(input: FindStaleOrdersInput): Promise<OrderModel[]> {
     const { data, error } = await this.supabase
-      .from('orders')
-      .select('*, order_items(*)')
-      .eq('status', OrderStatus.Placed)
-      .lt('created_at', input.placedBefore.toISOString())
-      .order('created_at', { ascending: true })
-      .returns<PersistedOrderRow[]>();
+      .rpc('find_stale_orders_for_cleanup', {
+        p_placed_before: input.placedBefore.toISOString(),
+        p_limit: STALE_ORDER_BATCH_SIZE,
+        p_after_created_at: input.after?.createdAt.toISOString() ?? null,
+        p_after_id: input.after?.id ?? null,
+      })
+      .overrideTypes<PersistedOrderRow[], { merge: false }>();
 
     if (error) {
       throw new Error(`Failed to query stale orders: ${error.message}`);
     }
 
-    return (data ?? []).map((row) => toOrderModel(row));
+    const rows = data ?? [];
+    if (!Array.isArray(rows)) throw new Error('Invalid stale-order page result');
+    return rows.map((row) => toOrderModel(row));
   }
 
   async cancelOrder(
     order: OrderModel,
-    expectedStatus: OrderStatus
+    expectedOrder: OrderModel
   ): Promise<StaleOrderCancellationOutcome> {
-    const { orderPayload, itemPayloads } = serializeOrderForSave(order);
-    const { error } = await this.supabase.rpc('cancel_order_and_release_inventory', {
-      p_order: orderPayload,
-      p_items: itemPayloads,
-      p_expected_status: expectedStatus,
+    const { error } = await this.supabase.rpc('cancel_stale_order_safely', {
+      p_order_id: order.id,
+      p_expected_status: expectedOrder.status,
+      p_expected_payment_status: expectedOrder.payment.status,
+      p_expected_provider_payment_id: expectedOrder.payment.providerPaymentId ?? null,
     });
 
     if (error) {

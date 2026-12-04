@@ -1,4 +1,10 @@
-export type ReconciledPaymentState = 'paid' | 'processing' | 'failed' | 'cancelled' | 'unknown';
+export type ReconciledPaymentState =
+  | 'pending'
+  | 'paid'
+  | 'processing'
+  | 'failed'
+  | 'cancelled'
+  | 'unknown';
 
 export interface ReconciledPaymentStatus {
   readonly providerPaymentId: string;
@@ -15,4 +21,9 @@ export interface ReconciledPaymentStatus {
  */
 export interface PaymentReconciliationGateway {
   lookupPaymentStatus(providerPaymentId: string): Promise<ReconciledPaymentStatus>;
+}
+
+/** A successful call must return the provider's confirmed cancellation state. */
+export interface PaymentCancellationGateway {
+  cancelPayment(providerPaymentId: string): Promise<ReconciledPaymentStatus>;
 }

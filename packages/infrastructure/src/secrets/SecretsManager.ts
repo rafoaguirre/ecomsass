@@ -170,7 +170,26 @@ export class InfisicalSecretsManager implements SecretsManager {
       return this.cache.get(key);
     }
 
-    const value = await this.client.getSecret(key);
+    let value: string | undefined;
+    try {
+      value = await this.client.getSecret(key);
+    } catch (error) {
+      // The SDK reports an absent secret as HTTP 404, while the port's get
+      // contract represents absence as undefined. Other failures must surface.
+      if (
+        (typeof error === 'object' &&
+          error !== null &&
+          'statusCode' in error &&
+          error.statusCode === 404) ||
+        // SDK v5 retains HTTP status only in its structured error message.
+        (error instanceof Error &&
+          error.name === 'InfisicalSDKRequestError' &&
+          /\[StatusCode=404\]/.test(error.message))
+      ) {
+        return undefined;
+      }
+      throw error;
+    }
     if (value !== undefined) {
       this.cache.set(key, value);
     }
@@ -457,6 +476,12 @@ export async function bootstrapEnvWithSecrets(
 
   for (const key of optionalKeys) {
     if (resolved[key] !== undefined) {
+      continue;
+    }
+
+    const existing = env[key];
+    if (existing !== undefined && !options.overwriteExisting) {
+      resolved[key] = existing;
       continue;
     }
 

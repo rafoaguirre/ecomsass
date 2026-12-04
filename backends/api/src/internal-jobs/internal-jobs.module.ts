@@ -55,10 +55,15 @@ import { InternalJobsController } from './internal-jobs.controller';
     },
     {
       provide: ProcessStaleOrderCleanup,
-      useFactory: (supabase: SupabaseClient) => {
-        return new ProcessStaleOrderCleanup(new SupabaseStaleOrderCleanupStore(supabase));
+      useFactory: (supabase: SupabaseClient, config: ConfigService) => {
+        return new ProcessStaleOrderCleanup(
+          new SupabaseStaleOrderCleanupStore(supabase),
+          new StripePaymentReconciliationGateway(
+            new Stripe(config.getOrThrow<string>('STRIPE_SECRET_KEY'))
+          )
+        );
       },
-      inject: [SUPABASE_CLIENT],
+      inject: [SUPABASE_CLIENT, ConfigService],
     },
   ],
 })

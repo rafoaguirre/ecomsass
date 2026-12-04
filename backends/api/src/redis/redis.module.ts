@@ -1,4 +1,4 @@
-import { Global, Module, Logger, Inject, type OnModuleDestroy } from '@nestjs/common';
+import { Global, Module, Logger, Inject, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { RedisCache, parseRedisUrl, parseRedisPort } from '@ecomsaas/infrastructure/cache';
 import { BullMQQueue } from '@ecomsaas/infrastructure/queue';
@@ -9,6 +9,7 @@ import { InMemoryQueue } from '@ecomsaas/infrastructure/queue';
 
 export const CACHE = Symbol('CACHE');
 export const JOB_QUEUE = Symbol('JOB_QUEUE');
+export const AUTOMATION_QUEUE = Symbol('AUTOMATION_QUEUE');
 export const REDIS_CACHE_INSTANCE = Symbol('REDIS_CACHE_INSTANCE');
 
 interface RedisConfig extends RedisConnectionConfig {
@@ -57,6 +58,26 @@ const logger = new Logger('RedisModule');
 @Global()
 @Module({
   providers: [
+    {
+      provide: AUTOMATION_QUEUE,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService): Queue | null => {
+        if (config.get<string>('AUTOMATION_QUEUE_ENABLED') !== 'true') return null;
+        const rc = resolveRedisConfig(config);
+        if (!rc) throw new Error('Queued automation requires Redis');
+        return new BullMQQueue({
+          name: 'ecomsaas-automation',
+          connection: {
+            host: rc.host,
+            port: rc.port,
+            password: rc.password,
+            db: rc.db,
+            username: rc.username,
+            ...(rc.tls ? { tls: rc.ca ? { ca: rc.ca } : {} } : {}),
+          },
+        });
+      },
+    },
     {
       provide: REDIS_CACHE_INSTANCE,
       useFactory: async (config: ConfigService): Promise<RedisCache | null> => {
@@ -123,18 +144,20 @@ const logger = new Logger('RedisModule');
       inject: [ConfigService],
     },
   ],
-  exports: [CACHE, JOB_QUEUE, REDIS_CACHE_INSTANCE],
+  exports: [CACHE, JOB_QUEUE, REDIS_CACHE_INSTANCE, AUTOMATION_QUEUE],
 })
 export class RedisModule implements OnModuleDestroy {
   constructor(
     @Inject(CACHE) private readonly cache: Cache,
-    @Inject(JOB_QUEUE) private readonly queue: Queue
+    @Inject(JOB_QUEUE) private readonly queue: Queue,
+    @Optional() @Inject(AUTOMATION_QUEUE) private readonly automationQueue: Queue | null = null
   ) {}
 
   async onModuleDestroy(): Promise<void> {
     logger.log('Shutting down Redis connections…');
     if (this.cache.destroy) await this.cache.destroy();
     await this.queue.close();
+    await this.automationQueue?.close();
   }
 }
 

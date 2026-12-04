@@ -24,7 +24,7 @@ function createMockQueue() {
 
 function createMockDeliveryStore() {
   return {
-    claim: vi.fn().mockResolvedValue(true),
+    claim: vi.fn().mockResolvedValue({ status: 'claimed', leaseToken: 'lease-1' }),
     markDelivered: vi.fn().mockResolvedValue(undefined),
     markFailed: vi.fn().mockResolvedValue(undefined),
   };
@@ -34,6 +34,17 @@ function createMockDeliveryStore() {
 import { EmailModule, EMAIL_JOBS } from './email.module';
 
 describe('EmailModule', () => {
+  it('delegates consumption to the persistent worker when configured', async () => {
+    const queue = createMockQueue();
+    const module = new EmailModule(
+      createMockEmailSender() as any,
+      queue as any,
+      createMockDeliveryStore() as any,
+      { get: () => 'false' } as any
+    );
+    await module.onModuleInit();
+    expect(queue.process).not.toHaveBeenCalled();
+  });
   let emailSender: ReturnType<typeof createMockEmailSender>;
   let queue: ReturnType<typeof createMockQueue>;
   let deliveryStore: ReturnType<typeof createMockDeliveryStore>;
@@ -113,6 +124,7 @@ describe('EmailModule', () => {
       },
     });
     expect(deliveryStore.markDelivered).toHaveBeenCalledWith({
+      leaseToken: 'lease-1',
       channel: 'email.order-confirmation',
       idempotencyKey: 'order-confirm-ORD-123',
     });
@@ -137,7 +149,9 @@ describe('EmailModule', () => {
       timestamp: Date.now(),
     };
 
-    deliveryStore.claim.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    deliveryStore.claim
+      .mockResolvedValueOnce({ status: 'claimed', leaseToken: 'lease-1' })
+      .mockResolvedValueOnce({ status: 'already_sent' });
 
     // First call should send
     await handler(job);
@@ -186,6 +200,7 @@ describe('EmailModule', () => {
       },
     });
     expect(deliveryStore.markDelivered).toHaveBeenCalledWith({
+      leaseToken: 'lease-1',
       channel: 'email.order-status-update',
       idempotencyKey: 'status-ORD-456-shipped',
     });
@@ -210,7 +225,9 @@ describe('EmailModule', () => {
       timestamp: Date.now(),
     };
 
-    deliveryStore.claim.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    deliveryStore.claim
+      .mockResolvedValueOnce({ status: 'claimed', leaseToken: 'lease-1' })
+      .mockResolvedValueOnce({ status: 'already_sent' });
 
     await handler(job);
     expect(emailSender.send).toHaveBeenCalledTimes(1);
@@ -243,6 +260,7 @@ describe('EmailModule', () => {
     ).rejects.toThrow('mailer down');
 
     expect(deliveryStore.markFailed).toHaveBeenCalledWith({
+      leaseToken: 'lease-1',
       channel: 'email.order-confirmation',
       idempotencyKey: 'order-confirm-failure',
       errorMessage: 'mailer down',
@@ -250,6 +268,37 @@ describe('EmailModule', () => {
         orderRef: 'ORD-FAIL',
         recipientEmail: 'buyer@example.com',
       },
+    });
+  });
+
+  it('retries an unsent delivery after a crashed worker lease expires', async () => {
+    await emailModule.onModuleInit();
+    const handler = queue._handlers.get(EMAIL_JOBS.ORDER_CONFIRMATION)!;
+    const job = {
+      data: {
+        customerEmail: 'buyer@example.com',
+        customerName: 'Jane',
+        orderRef: 'ORD-LEASE',
+        totalFormatted: '$12.00',
+        items: [],
+        idempotencyKey: 'crashed-worker',
+      },
+    };
+    deliveryStore.claim
+      .mockResolvedValueOnce({ status: 'busy', retryAfterSeconds: 240 })
+      .mockResolvedValueOnce({ status: 'claimed', leaseToken: 'recovered-lease' });
+    await expect(handler(job)).rejects.toMatchObject({
+      name: 'NotificationDeliveryBusyError',
+      retryAfterSeconds: 240,
+    });
+    expect(emailSender.send).not.toHaveBeenCalled();
+    expect(deliveryStore.markDelivered).not.toHaveBeenCalled();
+    await handler(job);
+    expect(emailSender.send).toHaveBeenCalledTimes(1);
+    expect(deliveryStore.markDelivered).toHaveBeenCalledWith({
+      channel: 'email.order-confirmation',
+      idempotencyKey: 'crashed-worker',
+      leaseToken: 'recovered-lease',
     });
   });
 });

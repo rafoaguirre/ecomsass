@@ -1,13 +1,62 @@
 # Terraform — EcomSaaS
 
-Two compositions live here, sharing a single `modules/` directory so changes can't drift between them.
+Two compositions share infrastructure modules. The demo's Cloud Run module gives CI ownership of the image field. The scale module keeps Terraform ownership of image rollouts.
 
 ## Stacks
 
-| Stack        | Purpose                        | Target cost        | Notes                                                                                                                                                                                                                                                                                       |
-| ------------ | ------------------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gcp/`       | Lightweight low-cost demo      | ≤ $20/month        | Single `demo` env. API on Cloud Run scale-to-zero, Cloud Scheduler for the three current cron-driven automation paths, no worker VM, and no Redis dependency in the deployed demo stack. Cloudflare DNS and Supabase remain external.                                                       |
-| `gcp-scale/` | Portfolio production reference | Variable (per env) | Multi-env (`dev`/`stage`/`prod`). API on Cloud Run, worker on a sized Compute Engine VM, Cloud Scheduler for cron, Cloudflare DNS, Redis-backed queueing/caching, Infisical bootstrap via Secret Manager. Modeled after the AWS reference under `~/Dev/clayno/claynos/infra/terraform/aws`. |
+| Stack        | Purpose                        | Target cost                 | Notes                                                                                                                                                                                                                                                                                       |
+| ------------ | ------------------------------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gcp/`       | Lightweight low-cost demo      | US$20 monthly budget target | Single `demo` env. API scales to zero. Three Scheduler jobs execute directly in the API. Supabase, Infisical, DNS zone, domain registration, and client hosting are external.                                                                                                               |
+| `gcp-scale/` | Portfolio production reference | Variable (per env)          | Multi-env (`dev`/`stage`/`prod`). API on Cloud Run, worker on a sized Compute Engine VM, Cloud Scheduler for cron, Cloudflare DNS, Redis-backed queueing/caching, Infisical bootstrap via Secret Manager. Modeled after the AWS reference under `~/Dev/clayno/claynos/infra/terraform/aws`. |
+
+## Deployment profiles and costs
+
+| Profile                  | Included runtime                                                                                                   | Cost claim                                                                                                                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local Docker / Portainer | API, Redis, and a persistent worker on an existing host                                                            | Zero additional cloud compute usage is possible. Hardware, electricity, registry hosting, and external services still have costs.                                                                    |
+| GCP demo                 | API with request-based billing and zero minimum instances, three direct Scheduler jobs                             | A small backend can remain within free allowances. US$20/month is an operator budget target. Usage and other projects sharing the billing account can increase charges.                              |
+| GCP scale                | Autoscaled HTTP API, one persistent worker VM, managed Redis, VPC connector, NAT, load balancer, Armor, monitoring | Paid infrastructure with a fixed idle floor. It demonstrates API scaling and durable queued processing. The single worker has replacement downtime and requires load testing before capacity claims. |
+
+These profiles package the backend. The storefront and vendor Next.js applications need separate hosting. Supabase, Infisical, domain registration, transactional email, and product storage are separately configured services. Live Stripe transactions incur processor fees.
+
+Pricing checked December 4, 2026 in USD. For the demo in `us-central1`, request-based Cloud Run includes 2 million requests, 180,000 vCPU-seconds, and 360,000 GiB-seconds monthly. North American outbound internet transfer has a 1 GiB allowance. The three schedules generate 26 calls per day before retries, so runtime duration and outbound traffic matter more than the scheduled request count. Allowances are shared at billing-account scope. [Cloud Run pricing](https://cloud.google.com/run/pricing)
+
+Cloud Scheduler includes three jobs per billing account and charges US$0.10 per additional job per month. The demo consumes the entire three-job allowance if it is otherwise unused. Artifact Registry includes 0.5 GiB of storage across the account. Keeping three recent images and 30 days of releases does not guarantee that their combined size fits this allowance. [Scheduler pricing](https://cloud.google.com/scheduler/pricing) · [Registry pricing](https://cloud.google.com/artifact-registry/pricing)
+
+Secret Manager includes six active versions and 10,000 accesses monthly. Rotated versions also count until destroyed. Supabase Free includes 500 MB database storage and two active projects, and can pause projects after a week of inactivity. Infisical Free supports up to five human or machine identities. Confirm each external account's plan before describing a whole installation as zero cost. [Secret Manager pricing](https://cloud.google.com/secret-manager/pricing) · [Supabase pricing](https://supabase.com/pricing) · [Infisical pricing](https://infisical.com/pricing)
+
+At the default 1 GiB size in `us-central1`, Memorystore costs approximately US$35.77/month for Basic or US$46.72/month for Standard HA, using 730 hours. The scale stack adds worker compute/disk, at least two connector instances, NAT, HTTPS load balancing, Cloud Armor, logs, and traffic. Each additional environment adds its own resources. These Redis figures are components of the bill, and an environment-specific plan with usage assumptions is needed for a total estimate. [Memorystore pricing](https://cloud.google.com/memorystore/docs/redis/pricing)
+
+## Image retention and rollout ownership
+
+The registry deletes any tagged or untagged version older than 30 days unless a keep rule protects it. It retains the newest configured versions and tags beginning `deployed-` or `rollback-`. Keep rules exempt versions from deletion. The demo rollout resolves the intended image digest and pins the previous serving digest as `rollback-demo`. It deploys with zero traffic, verifies the new revision digest, routes all traffic to that revision, and verifies the serving digest before updating `deployed-demo`. This also handles a service pinned to an earlier revision after rollback. Traffic-switch, verification, and final-pin failures report an error and attempt to restore the previous serving revision. Verify live traffic and both pins after a failed rollout.
+
+Before enabling this policy in an existing scale repository, add stable pins for each currently deployed and rollback API/worker digest. For example, tag the current API digest as `deployed-prod-api` and its previous release as `rollback-prod-api`. Move those stable tags on each release and remove retired environment pins. An unpinned old live worker image could otherwise be removed before a VM reboot. Verify pins and use the registry's cleanup dry run before applying a changed retention policy. [Cleanup policy behavior](https://docs.cloud.google.com/artifact-registry/docs/repositories/cleanup-policy)
+
+## Backend upgrade and rollback
+
+1. Pause Scheduler and in-process cron, stop producers, and gracefully drain API and worker consumers. Confirm in-flight sends have completed. Older consumers update notification rows without tokens, so draining prevents an expired old owner completing over a newer lease.
+2. Back up the database and apply pending `20261204` recovery migrations in order. The five migrations cover atomic payment outcomes, versioned notification claims, notification compatibility repair, atomic order placement, and the forward payment recovery upgrade. Preserve the versions already recorded in `supabase_migrations.schema_migrations`. Migration `20261204000005_payment_recovery_upgrade.sql` refreshes payment candidate selection and guarded cancellation for databases that already applied an earlier `00001`, and adds the paginated stale-order query used by the new backend. The notification upgrade retains `claim_notification_delivery(...) returns boolean` and adds `claim_notification_delivery_v2(...) returns jsonb`. Migration `20261204000003_notification_claim_compatibility.sql` repairs installations that applied the earlier JSON contract under the original name. Keep consumers drained until the matching new images are running. The legacy cleanup RPC safely defers electronic cancellation until upgraded consumers can verify the provider outcome.
+3. Deploy the API and worker from the same release. For scale and Portainer, verify the API delegates automation/email and the worker consumes both queues. For the demo, leave queue delegation disabled and execute use cases directly. Run a synthetic authenticated scheduled request, verify its result or queued completion, and verify HTTP health before resuming producers and schedules.
+4. Select a compatible rollback target from the table below and keep the additive recovery schema installed. Drain current consumers, deploy the previously verified immutable API/worker image pair, and restore that release's queue and runtime configuration before resuming schedules. Verify HTTP health, scheduled processing, and notification delivery for that target. Existing unmarked electronic orders without provider IDs require investigation before any inventory release.
+
+### Supported rollback targets
+
+The installed schema exposes a boolean legacy RPC and a versioned JSON RPC. Classify the client bundled in each exact image digest using this table.
+
+| Notification client in the target image | RPC and expected result                                             | Rollback compatibility                                                                                                                                             |
+| --------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Original boolean client                 | `claim_notification_delivery(...)` returning `boolean`              | Supported with the legacy retry and unfenced-completion limits. The legacy cleanup RPC defers electronic cancellations until a provider-aware worker handles them. |
+| Versioned v2 client                     | `claim_notification_delivery_v2(...)` returning JSON claim outcomes | Supported. This is the preferred rollback contract and includes busy-lease deferral and fenced completion.                                                         |
+| Earlier unversioned JSON client         | `claim_notification_delivery(...)` returning JSON claim outcomes    | Unsupported with the retained schema. Migration `00003` restores this function's boolean result, which this client rejects.                                        |
+
+For a desired historical release containing the unversioned JSON client, build a patched image using the versioned-v2 adapter and verify it against the installed schema before recording it as a rollback target. Consumer drainage resolves in-flight ownership, while the target image must also use a compatible RPC contract. A rejected JSON-client claim can still acquire a database lease before the client fails, delaying subsequent delivery until that lease expires.
+
+Record the immutable API and worker digests, each image's notification contract, and its queue/runtime settings in the release record. A commit SHA or mutable tag alone cannot identify the bundled contract, because builds made from an uncommitted working tree can share a commit SHA. The table defines notification-contract compatibility. Use image pairs previously verified for the intended deployment profile.
+
+`node --test test/db/*.test.mjs` executes fresh installs and an upgrade with frozen earlier `00001` and JSON-returning `00002` definitions recorded in the migration ledger. It covers historical payment repair, compatible boolean/v2 notification clients sharing leases, rejection of the earlier unversioned JSON client after compatibility repair, and cleanup pagination through retained rows. External sends remain at least once when a process exits between provider delivery and its database marker.
+
+The JSON-client regression uses the exact historical adapter extracted from the earlier worker image, with its image ID and source checksum recorded in the fixture. When that image is retained locally, run the same PostgreSQL-response checks against the actual image with `LEGACY_JSON_CLIENT_IMAGE=ecomsaas-review-worker:e043e2d node --test test/db/notification-upgrade.test.mjs`. This optional mode verifies the adapter checksum, uses `--pull=never`, and disables container networking. The regular CI test uses the frozen fixture.
 
 ## Layers
 
@@ -47,16 +96,18 @@ For CLI-driven remote runs in Terraform Cloud, configure each workspace before t
 
 Use these three workspaces for the demo stack:
 
-| Workspace                       | Working directory                 | Required Terraform variables                                                     | Required environment variables      | Remote state sharing                                                     |
-| ------------------------------- | --------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------ |
-| `ecomsaas-gcp-access-demo`      | `infra/terraform/gcp/access`      | `project_id`, `github_repository`                                                | GCP auth only                       | Share with `ecomsaas-gcp-deployments-demo`                               |
-| `ecomsaas-gcp-data-demo`        | `infra/terraform/gcp/data`        | `project_id`, `infisical_client_id`, `infisical_client_secret`                   | GCP auth only                       | Needs access workspace state; share with `ecomsaas-gcp-deployments-demo` |
-| `ecomsaas-gcp-deployments-demo` | `infra/terraform/gcp/deployments` | `project_id`, `cloudflare_zone_id`, `public_base_domain`, `infisical_project_id` | GCP auth and `cloudflare_api_token` | None                                                                     |
+| Workspace                       | Working directory                 | Required Terraform variables                                                                                       | Required environment variables | Remote state sharing                                                     |
+| ------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------ |
+| `ecomsaas-gcp-access-demo`      | `infra/terraform/gcp/access`      | `project_id`, `github_repository`                                                                                  | GCP auth only                  | Share with `ecomsaas-gcp-deployments-demo`                               |
+| `ecomsaas-gcp-data-demo`        | `infra/terraform/gcp/data`        | `project_id`, `infisical_client_id`, `infisical_client_secret`                                                     | GCP auth only                  | Needs access workspace state; share with `ecomsaas-gcp-deployments-demo` |
+| `ecomsaas-gcp-deployments-demo` | `infra/terraform/gcp/deployments` | `project_id`, `cloudflare_zone_id`, `public_base_domain`, `infisical_project_id`, sensitive `cloudflare_api_token` | GCP dynamic credentials        | None                                                                     |
+
+Create `cloudflare_api_token` as a **Terraform** variable and mark it sensitive in the workspace or variable set. An alternative is a sensitive environment variable named `TF_VAR_cloudflare_api_token`. Terraform consumes that prefix when resolving input variables. Use the same convention in scale deployments. [Terraform variable assignment](https://developer.hashicorp.com/terraform/language/values/variables#environment-variables)
 
 Optional Terraform variables:
 
 - `region` if not `us-central1`
-- `github_allowed_refs` if GitHub OIDC should trust refs other than `refs/heads/main`
+- `github_allowed_refs` is an explicit deployment-ref allowlist (defaults to `refs/heads/main`); never share the deployment identity with feature-branch image builds
 - `github_allowed_workflow_refs` if GitHub OIDC should trust workflow files other than the default dedicated path `.github/workflows/deploy.yml@refs/heads/main`
 - `zone` in `gcp/deployments` is retained only for workspace compatibility after the low-idle redesign
 - `api_image_tag` if not `latest`
@@ -135,11 +186,19 @@ Operator helper:
 - Example for the demo deployments workspace:
   `infra/scripts/bootstrap_tfc_gcp.sh --service-account-email tfc-gcp-deployments-demo@<project-id>.iam.gserviceaccount.com --role-profile demo-deployments --workspace ecomsaas-gcp-deployments-demo`
 - Example for a scale deployments workspace:
-  `infra/scripts/bootstrap_tfc_gcp.sh --service-account-email tfc-gcp-scale-deployments-prod@<project-id>.iam.gserviceaccount.com --role-profile scale-deployments --workspace ecomsaas-gcp-scale-deployments-prod`
+  `infra/scripts/bootstrap_tfc_gcp.sh --service-account-email tfc-gcp-scale-deployments-prod@<project-id>.iam.gserviceaccount.com --role-profile scale-deployments --workspace ecomsaas-gcp-scale-deployments-prod --organization-id <organization-id>`
 - The script no longer assumes default workspace names or default role profiles. Pass the exact Terraform Cloud workspace name(s) and an explicit `--role-profile` every time.
 - `demo-shared` and `scale-shared` still exist for break-glass migration work, but the helper now rejects them unless you also pass `--allow-shared-role-profile`.
 - By default the script derives one provider per workspace and refuses to rewrite an existing provider's workspace condition unless you pass `--allow-provider-update`.
 - The script prints the exact `TFC_GCP_*` workspace environment variables to paste back into Terraform Cloud.
+
+### Scale organization policies and Binary Authorization permissions
+
+The scale deployments profile grants project roles for Cloud Run, networking, Redis, monitoring, and Binary Authorization. It includes `roles/binaryauthorization.policyEditor` and `roles/binaryauthorization.attestorsEditor`, covering both the admission policy and the attestor created when Binary Authorization is enabled. Image signing and attestation still need to be configured before enabling that option. [Binary Authorization permissions](https://docs.cloud.google.com/iam/docs/roles-permissions/binaryauthorization)
+
+`roles/orgpolicy.policyAdmin` is granted at organization scope. Passing `--organization-id` explicitly requests that grant for the scale deployments run identity. The helper checks that the selected organization is an ancestor of the application project before making changes. The operator running bootstrap needs permission to update that organization's IAM policy. The resulting role permits policy administration across that organization, so select the run identity and workspace trust accordingly. [Organization Policy role scope](https://docs.cloud.google.com/iam/docs/roles-permissions/orgpolicy)
+
+The scale Terraform input `manage_org_policies` defaults to `true`, preserving the existing module addresses and managed policy baseline. A fresh project outside an organization can bootstrap its project roles without `--organization-id` and set `manage_org_policies=false` in the deployments workspace. For an organization-managed project, grant the organization permission explicitly or use an identity that already inherits it. Keep existing Terraform-managed baselines enabled. Transferring an existing baseline to external management requires a deliberate state handoff before disabling management, because an apply that disables populated policy resources would remove them.
 
 GitHub deployer identity scope:
 
@@ -185,8 +244,8 @@ Optional split-role variables if you want a stricter plan/apply split later:
 - Terraform version: `1.5.5`
 - Execution mode: `Remote`
 - Working directory: `infra/terraform/gcp/deployments`
-- Terraform variables: `project_id`, `cloudflare_zone_id`, `public_base_domain`, `infisical_project_id`
-- Sensitive environment variables: `cloudflare_api_token` plus the Terraform Cloud dynamic-credentials variables above, with a run service account dedicated to this workspace
+- Terraform variables: `project_id`, `cloudflare_zone_id`, `public_base_domain`, `infisical_project_id`, and sensitive `cloudflare_api_token`
+- Environment variables: the Terraform Cloud dynamic-credentials variables above, with a run service account dedicated to this workspace. Use sensitive `TF_VAR_cloudflare_api_token` if supplying the token through an environment variable.
 - Remote state access needed:
   `ecomsaas-gcp-access-demo` must share state with this workspace
   `ecomsaas-gcp-data-demo` must share state with this workspace
@@ -199,16 +258,31 @@ Optional split-role variables if you want a stricter plan/apply split later:
 
 ## Low-cost guardrails (`gcp/`)
 
-| Resource          | Free tier                                              | This stack                                                                                   |
-| ----------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| Cloud Run         | 2M requests / 360k GB-s / 180k vCPU-s, 1 GiB NA egress | API scale-to-zero, max 2 instances, 512 MiB                                                  |
-| Cloud Scheduler   | 3 jobs / billing account                               | 3 cron-driven automation jobs (payment reconciliation, low-stock alert, stale-order cleanup) |
-| Artifact Registry | 0.5 GB                                                 | `keep_recent_versions = 3`, untagged purged after 7 days                                     |
-| Secret Manager    | 6 versions + 10k accesses                              | Only Infisical bootstrap creds                                                               |
-| Cloudflare DNS    | Free (1 zone)                                          | Used for the public hostname                                                                 |
-| Supabase          | Free tier                                              | External; not provisioned by Terraform                                                       |
+| Resource          | Free tier                                              | This stack                                                                                                        |
+| ----------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Cloud Run         | 2M requests / 360k GB-s / 180k vCPU-s, 1 GiB NA egress | API scale-to-zero, max 2 instances, 512 MiB                                                                       |
+| Cloud Scheduler   | 3 jobs / billing account                               | 3 cron-driven automation jobs (payment reconciliation, low-stock alert, stale-order cleanup)                      |
+| Artifact Registry | 0.5 GiB across the billing account                     | Delete tagged and untagged releases after 30 days, retaining the newest three and stable deployment/rollback pins |
+| Secret Manager    | 6 versions + 10k accesses                              | Only Infisical bootstrap creds                                                                                    |
+| Cloudflare DNS    | Free plan subject to provider limits                   | Existing zone used for the public hostname, domain registration separate                                          |
+| Supabase          | Free tier                                              | External; not provisioned by Terraform                                                                            |
 
-The demo stack no longer keeps an always-on worker VM or attached external IPv4. Its fixed cost floor is now materially lower, with Cloud Run scale-to-zero plus the current Cloud Scheduler free-tier allowance covering the three implemented cron-driven jobs. DNS still uses Cloudflare CNAME-flattening to the Cloud Run URL.
+The demo stack no longer keeps an always-on worker VM or attached external IPv4. Its fixed cost floor is now materially lower, with Cloud Run scale-to-zero plus the current Cloud Scheduler free-tier allowance covering the three implemented cron-driven jobs. The public API Host is registered with a native Cloud Run domain mapping and a DNS-only CNAME to `ghs.googlehosted.com`; it is not proxied through Cloudflare. Verify ownership of `public_base_domain` with Google before applying the mapping, and authorize the Terraform deployments run identity as a domain owner in Search Console. Native mappings are a limited-availability Cloud Run feature, suitable for this demo; use the load-balancer composition when production ingress controls are required.
+
+## Deployment regression checks and rollout behavior
+
+- Run `node --test infra/tests/*.test.mjs scripts/ops/tests/*.test.mjs test/db/*.test.mjs`, then `terraform fmt -check -recursive infra/terraform` and per-layer `terraform init -backend=false -lockfile=readonly` / `terraform validate`. With Terraform installed, the worker check renders the production shell template and executes its bootstrap with stubbed host commands. Build each Dockerfile and run `scripts/ops/smoke-image.sh <api|worker> <image>` to test the default container command using synthetic credentials and an isolated Redis. Live IAM, DNS, TLS issuance, and cloud health still require an environment plan and smoke test.
+- Both GitHub deployment identities require an explicit ref allowlist and use the ordinary workflow's `workflow_ref` claim, pinned by default to `deploy.yml@refs/heads/main`. Feature branches do not receive Cloud Run deployment credentials.
+- Secret containers and initial versions are selected by nonsensitive name sets; sensitive payloads never decide Terraform instance membership. Omit a name from `initial_secret_names` to create a container without an initial version.
+- Scale TLS uses Certificate Manager with DNS authorization. Terraform creates the required **DNS-only** validation CNAMEs in Cloudflare; leave these records in place for renewal while the API A record remains proxied. Switching from the old Compute managed certificate changes the proxy certificate attachment; inspect the plan and verify the new certificate is active before production traffic cutover.
+
+  For an already-serving load balancer, use a deliberate two-phase certificate migration: first apply only `module.api_lb.google_certificate_manager_certificate.this` and `cloudflare_record.certificate_validation` (with their dependencies), verify certificate state `ACTIVE` in Google, then apply the full deployment to attach the certificate map. Creating the certificate resource does not guarantee issuance has completed. A fresh environment can use the normal full apply and wait for issuance before routing production clients.
+
+- Worker image or runtime configuration changes replace the stateless worker VM through `metadata_startup_script`, ensuring the requested image is started. Expect a worker interruption during replacement; Redis holds durable queued work. Use immutable image tags and confirm the running image after apply.
+- Scale sets `AUTOMATION_QUEUE_ENABLED=true` and `EMAIL_CONSUMER_ENABLED=false` on the API. Scheduler HTTP calls await Redis enqueue on `ecomsaas-automation`, and the VM executes the same use cases. The VM also consumes email on `EMAIL_QUEUE_NAME=ecomsaas`. Its in-process cron is disabled with `WORKER_MODE=consumer`. Portainer uses `WORKER_MODE=all` for its own cron source. Missing business-runner credentials fail jobs and remain visible in BullMQ. Cloud Armor uses the trusted Cloudflare `CF-Connecting-IP` header for client rate limits and enforces the Cloudflare source-address allowlist.
+- Scheduler permits five retries, spaced 300 seconds apart, with a 30-minute retry duration. Attempts after 900 seconds cover the longest notification claim lease. Queued workloads use BullMQ retries, including lease-aware delayed notification retries.
+- Scale Infisical slugs default to the deployment environment (`dev`, `stage`, or `prod`). Set `infisical_environment` explicitly for a different slug and grant the runtime identity access only to that environment. Use a separate GCP project per deployed environment because several runtime resource names are shared.
+- Demo image updates use the CI-owned module at the existing resource address. Terraform retains ownership of service configuration and ignores only image drift. Scale image tags remain Terraform inputs. Keep immutable release tags for reproducible rollouts.
 
 Implemented direction: keep Redis in `gcp-scale/` as the scalable reference architecture, while the deployed demo `gcp/` stack now runs without Redis and without the always-on worker VM.
 

@@ -1,4 +1,4 @@
-import type { OrderModel, OrderStatus, Payment } from '@ecomsaas/domain';
+import type { OrderModel, Payment } from '@ecomsaas/domain';
 
 export type PaymentReconciliationSaveOutcome = 'saved' | 'conflict';
 
@@ -10,10 +10,12 @@ export type PaymentReconciliationSaveOutcome = 'saved' | 'conflict';
  * and payment-record changes.
  */
 export interface PaymentReconciliationStore {
-  findOrdersNeedingReconciliation(): Promise<OrderModel[]>;
-  saveOrder(
+  /** Return at most 100 eligible rows in ascending millisecond timestamp/id order. */
+  findOrdersNeedingReconciliation(after?: { createdAt: Date; id: string }): Promise<OrderModel[]>;
+  /** Commit the narrow payment/order transition and its ledger record together. */
+  savePaymentOutcome(
     order: OrderModel,
-    expectedStatus: OrderStatus
+    expectedOrder: OrderModel,
+    payment: Payment
   ): Promise<PaymentReconciliationSaveOutcome>;
-  recordPayment(payment: Payment): Promise<void>;
 }

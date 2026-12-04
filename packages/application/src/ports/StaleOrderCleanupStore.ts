@@ -1,8 +1,12 @@
-import type { OrderStatus, OrderModel } from '@ecomsaas/domain';
+import type { OrderModel } from '@ecomsaas/domain';
 
 export interface FindStaleOrdersInput {
   readonly placedBefore: Date;
+  readonly after?: { readonly createdAt: Date; readonly id: string };
 }
+
+/** Each page has at most this many orders, sorted by millisecond timestamp and ID. */
+export const STALE_ORDER_BATCH_SIZE = 100;
 
 export type StaleOrderCancellationOutcome = 'cancelled' | 'conflict';
 
@@ -14,9 +18,7 @@ export type StaleOrderCancellationOutcome = 'cancelled' | 'conflict';
  * cancellation and restore inventory together.
  */
 export interface StaleOrderCleanupStore {
+  /** Returns the next stable page. A page shorter than STALE_ORDER_BATCH_SIZE ends the scan. */
   findStaleOrders(input: FindStaleOrdersInput): Promise<OrderModel[]>;
-  cancelOrder(
-    order: OrderModel,
-    expectedStatus: OrderStatus
-  ): Promise<StaleOrderCancellationOutcome>;
+  cancelOrder(order: OrderModel, expectedOrder: OrderModel): Promise<StaleOrderCancellationOutcome>;
 }

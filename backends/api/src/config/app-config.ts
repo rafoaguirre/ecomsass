@@ -81,6 +81,8 @@ export const REQUIRED_SECRET_KEYS = [
  * provider and attached to process.env during bootstrap.
  */
 export const OPTIONAL_PRELOAD_KEYS = [
+  'EMAIL_CONSUMER_ENABLED',
+  'AUTOMATION_QUEUE_ENABLED',
   'PORT',
   'NODE_ENV',
   'CORS_ORIGIN',

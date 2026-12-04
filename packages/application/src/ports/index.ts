@@ -1,6 +1,7 @@
 export type { StoreRepository } from './StoreRepository';
 export type { ProductRepository } from './ProductRepository';
 export type { OrderRepository } from './OrderRepository';
+export type { OrderPlacementStore } from './OrderPlacementStore';
 export type { PaymentRepository } from './PaymentRepository';
 export type { UserRepository } from './UserRepository';
 export type { VendorProfileRepository } from './VendorProfileRepository';
@@ -17,9 +18,11 @@ export type { EmailSender, EmailMessage, EmailAddress, EmailResult } from './Ema
 export type { JobDispatcher, JobDispatchReceipt } from './JobDispatcher';
 export type {
   NotificationDeliveryClaim,
+  NotificationDeliveryClaimResult,
   NotificationDeliveryFailure,
   NotificationDeliveryStore,
 } from './NotificationDeliveryStore';
+export { NotificationDeliveryBusyError } from './NotificationDeliveryStore';
 export type {
   LowStockAlertProduct,
   LowStockAlertStore,
@@ -28,6 +31,7 @@ export type {
 export type { SendLowStockAlertInput, LowStockAlertNotifier } from './LowStockAlertNotifier';
 export type {
   PaymentReconciliationGateway,
+  PaymentCancellationGateway,
   ReconciledPaymentState,
   ReconciledPaymentStatus,
 } from './PaymentReconciliationGateway';
@@ -40,3 +44,4 @@ export type {
   StaleOrderCancellationOutcome,
   StaleOrderCleanupStore,
 } from './StaleOrderCleanupStore';
+export { STALE_ORDER_BATCH_SIZE } from './StaleOrderCleanupStore';

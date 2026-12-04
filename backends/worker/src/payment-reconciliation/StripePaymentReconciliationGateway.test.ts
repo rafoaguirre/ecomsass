@@ -9,8 +9,8 @@ describe('mapStripePaymentState', () => {
     expect(mapStripePaymentState('succeeded')).toBe('paid');
   });
 
-  it('maps requires_payment_method to failed', () => {
-    expect(mapStripePaymentState('requires_payment_method')).toBe('failed');
+  it('keeps requires_payment_method retryable', () => {
+    expect(mapStripePaymentState('requires_payment_method')).toBe('pending');
   });
 
   it('maps requires_action to processing', () => {
@@ -19,9 +19,30 @@ describe('mapStripePaymentState', () => {
 });
 
 describe('StripePaymentReconciliationGateway', () => {
+  it('requires a confirmed provider cancellation result', async () => {
+    const stripe = {
+      paymentIntents: {
+        retrieve: vi.fn(),
+        cancel: vi.fn().mockResolvedValue({
+          id: 'pi_123',
+          status: 'canceled',
+          amount: 2000,
+          currency: 'cad',
+        }),
+      },
+    };
+    const gateway = new StripePaymentReconciliationGateway(stripe);
+    await expect(gateway.cancelPayment('pi_123')).resolves.toMatchObject({
+      state: 'cancelled',
+      providerPaymentId: 'pi_123',
+    });
+    expect(stripe.paymentIntents.cancel).toHaveBeenCalledWith('pi_123');
+  });
+
   it('returns normalized provider status details', async () => {
     const stripe = {
       paymentIntents: {
+        cancel: vi.fn(),
         retrieve: vi.fn().mockResolvedValue({
           id: 'pi_123',
           status: 'succeeded',

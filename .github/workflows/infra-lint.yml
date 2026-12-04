@@ -43,6 +43,9 @@ jobs:
       - name: terraform fmt (recursive, check-only)
         run: terraform fmt -check -recursive infra/terraform
 
+      - name: Render and execute worker startup regression
+        run: node --test infra/tests/*.test.mjs
+
       - name: terraform init -backend=false (lockfile=readonly)
         working-directory: ${{ matrix.layer }}
         # -lockfile=readonly fails CI if a committed .terraform.lock.hcl drifts

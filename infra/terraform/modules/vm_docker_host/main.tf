@@ -106,52 +106,15 @@ locals {
   env_file_lines           = join("\n", [for k, v in var.container_env : "${k}=${v}"])
   secret_fetch_lines = join("\n", [
     for k, v in var.secret_env :
-    "echo \"${k}=$(/usr/bin/toolbox gcloud secrets versions access latest --secret=${v})\" >> /etc/ecomsaas-worker.env"
+    "fetch_secret '${k}' '${v}'"
   ])
 
-  startup_script = <<-EOT
-    #!/bin/bash
-    set -euo pipefail
-
-    cat > /etc/ecomsaas-worker.env <<'ENVEOF'
-${local.env_file_lines}
-ENVEOF
-
-    # Container-Optimized OS exposes the Google Cloud CLI through toolbox.
-    ${local.secret_fetch_lines}
-
-    chmod 600 /etc/ecomsaas-worker.env
-
-    if command -v /usr/bin/docker-credential-gcr >/dev/null 2>&1; then
-      /usr/bin/docker-credential-gcr configure-docker --registries=${var.region}-docker.pkg.dev
-    else
-      /usr/bin/toolbox gcloud auth configure-docker ${var.region}-docker.pkg.dev --quiet
-    fi
-
-    cat > /etc/systemd/system/ecomsaas-worker.service <<'UNIT'
-    [Unit]
-    Description=EcomSaaS Worker
-    Wants=gcr-online.target docker.service
-    After=gcr-online.target docker.service
-
-    [Service]
-    Restart=always
-    RestartSec=10
-    ExecStartPre=/usr/bin/docker pull ${var.container_image}
-    ExecStart=/usr/bin/docker run --rm --name ecomsaas-worker \
-      --log-driver=journald \
-      --env-file /etc/ecomsaas-worker.env \
-      ${var.container_image}
-    ExecStop=/usr/bin/docker stop ecomsaas-worker
-
-    [Install]
-    WantedBy=multi-user.target
-    UNIT
-
-    systemctl daemon-reload
-    systemctl enable ecomsaas-worker.service
-    systemctl start ecomsaas-worker.service
-  EOT
+  startup_script = templatefile("${path.module}/startup.sh.tftpl", {
+    env_file_lines     = local.env_file_lines
+    secret_fetch_lines = local.secret_fetch_lines
+    region             = var.region
+    container_image    = var.container_image
+  })
 }
 
 resource "google_compute_network" "worker" {
@@ -218,8 +181,12 @@ resource "google_compute_instance" "worker" {
 
   metadata = {
     enable-oslogin = "TRUE"
-    startup-script = local.startup_script
   }
+
+  # Unlike metadata["startup-script"], the provider recreates the instance when
+  # this changes. Image/env updates therefore replace and boot the worker with
+  # the requested configuration instead of silently leaving an old container.
+  metadata_startup_script = local.startup_script
 
   shielded_instance_config {
     enable_secure_boot          = true

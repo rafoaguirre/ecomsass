@@ -100,45 +100,27 @@ function createOrderModel(): OrderModel {
 }
 
 describe('SupabasePaymentReconciliationStore', () => {
-  it('returns only stripe orders with an in-flight payment status', async () => {
+  it('uses bounded database eligibility so healthy paid orders cannot starve repairs', async () => {
     const query = {
-      select: vi.fn().mockReturnThis(),
-      in: vi.fn().mockReturnThis(),
-      order: vi.fn().mockReturnThis(),
-      returns: vi.fn().mockResolvedValue({
-        data: [
-          createOrderRow(),
-          createOrderRow({
-            id: 'order-2',
-            reference_id: 'ORD-0002',
-            payment: {
-              method: 'STRIPE',
-              status: 'PAID',
-              amount_value: '2000',
-              amount_currency: 'CAD',
-              provider: 'stripe',
-              providerPaymentId: 'pi_456',
-            },
-          }),
-        ],
+      overrideTypes: vi.fn().mockResolvedValue({
+        data: [createOrderRow()],
         error: null,
       }),
     };
     const supabase = {
-      from: vi.fn().mockReturnValue(query),
-      rpc: vi.fn(),
+      from: vi.fn(),
+      rpc: vi.fn().mockReturnValue(query),
     };
 
     const store = new SupabasePaymentReconciliationStore(supabase as never);
 
     await expect(store.findOrdersNeedingReconciliation()).resolves.toHaveLength(1);
-    expect(query.in).toHaveBeenCalledWith('status', [
-      OrderStatus.Placed,
-      OrderStatus.Confirmed,
-      OrderStatus.Processing,
-      OrderStatus.Packed,
-      OrderStatus.InTransit,
-    ]);
+    expect(supabase.rpc).toHaveBeenCalledWith('find_orders_needing_payment_reconciliation', {
+      p_limit: 100,
+      p_after_created_at: null,
+      p_after_id: null,
+    });
+    expect(supabase.from).not.toHaveBeenCalled();
   });
 
   it('returns conflict when optimistic concurrency rejects the save', async () => {
@@ -150,6 +132,32 @@ describe('SupabasePaymentReconciliationStore', () => {
     };
     const store = new SupabasePaymentReconciliationStore(supabase as never);
 
-    await expect(store.saveOrder(createOrderModel(), OrderStatus.Placed)).resolves.toBe('conflict');
+    const order = createOrderModel();
+    await expect(
+      store.savePaymentOutcome(order, order, {
+        id: 'payment-1',
+        orderId: order.id,
+        storeId: order.storeId,
+        provider: 'stripe',
+        providerPaymentId: 'pi_123',
+        providerEventId: 'reconciliation:pi_123:PAID',
+        method: PaymentMethod.Stripe,
+        status: PaymentStatus.Paid,
+        amount: order.total,
+        metadata: {},
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+    ).resolves.toBe('conflict');
+    expect(supabase.rpc).toHaveBeenCalledWith(
+      'reconcile_payment_outcome',
+      expect.objectContaining({
+        p_expected_status: OrderStatus.Placed,
+        p_expected_payment_status: PaymentStatus.Initiated,
+        p_provider_payment_id: 'pi_123',
+        p_notes: [],
+      })
+    );
+    expect(supabase.from).not.toHaveBeenCalled();
   });
 });

@@ -6,6 +6,18 @@
 
 This document outlines the phased implementation plan for the EcomSaaS platform, breaking down the work into manageable milestones with clear deliverables.
 
+## Deployment branch verification (December 2026)
+
+The deployment branch includes fixes for Terraform secret identities, GitHub
+OIDC trust and CI promotion, domain/TLS routing, runtime dependency packaging,
+Portainer Redis wiring, payment-recovery transactions, and notification lease
+recovery. Regression coverage includes application failure paths, PostgreSQL
+recovery/RPC-permission checks, Terraform wiring, and image-publication ordering.
+Apply the `20261204` migrations before the updated backend images. Live GCP
+domain ownership, certificate activation, and real container startup still need
+environment smoke verification; code-level checks do not establish production
+readiness.
+
 ## Implementation Principles
 
 1. **Incremental Delivery:** Each phase produces working software
@@ -913,6 +925,12 @@ Worker (`scheduler` or `all`) → Redis/BullMQ → Worker (`consumer` or `all`)
 ---
 
 ## Roadmap Reprioritization (May 2026)
+
+Deployment recovery update, December 2026. Actual API container entrypoints, local env precedence, Portainer variable mapping, supported Scheduler retries, rendered worker startup, and environment-scoped secret loading have regression coverage. Scale and Portainer now route scheduled automation and transactional email to a persistent worker on distinct queues. Database migration tests cover legacy notification clients, the versioned lease RPC, historical Stripe states, per-order failure isolation, and payment-aware inventory release. The backend upgrade procedure requires drained consumers and preserves the old notification RPC for rollback. Live GCP application, certificate activation, and capacity measurements remain environment validation tasks. See [deployment and cost guidance](../infra/terraform/README.md#deployment-profiles-and-costs).
+
+The final review fixes add a forward payment migration tested against a recorded earlier schema, cursor pagination through retained stale orders, and a stateful rollout test for traffic pinned after rollback. Bootstrap tests exercise organization versus project IAM grants and the Binary Authorization attestor role. Portainer and Terraform Cloud setup instructions now use their actual credential input paths.
+
+Rollback compatibility is explicitly limited to original boolean notification clients and versioned-v2 clients. A regression runs the frozen adapter extracted from the earlier unversioned JSON-client image against the repaired schema and proves that it requires a patched v2 image before rollback. The release record identifies exact image digests and their matching queue/runtime configuration.
 
 The active roadmap after Phase 7 prioritizes product depth, AI-assisted vendor workflows,
 analytics, operational correctness, and observability. Blockchain remains in the repository

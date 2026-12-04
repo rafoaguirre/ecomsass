@@ -408,7 +408,7 @@ src/
 - Cloud-agnostic (works on GCP, AWS, or any Redis instance)
 - Easy to Dockerize for local development
 - Monitoring and debugging tools (Bull Board)
-- API acts as both producer and consumer of queue items
+- Scale API produces durable queue items, and the persistent worker consumes them
 
 **Architecture Pattern:**
 
@@ -566,6 +566,47 @@ src/
 
 ## Security Considerations
 
+### Deployment and recovery safeguards
+
+The demo uses scale-to-zero Cloud Run with Google custom-domain mapping and
+DNS-only routing. The scale reference uses DNS-authorized Certificate Manager
+certificates behind Cloudflare. Terraform identities, runtime identities, and
+the main-only GitHub deployment identity have separate responsibilities. See
+`infra/terraform/README.md` for domain ownership and certificate-cutover steps.
+
+Payment reconciliation persists its ledger observation and local state change
+atomically. Stale cleanup resolves provider cancellation before releasing stock
+and checks the current database state again under lock. Ambiguous payment setup,
+processing payments, and late success against cancelled orders require
+reconciliation/manual review rather than speculative inventory release.
+
+Order creation commits stock reservation, reference allocation, and the order
+aggregate in one database transaction. Failed reference allocation or item saves
+roll back reservation. Checkout preserves an order after an uncertain provider
+setup error so its stock and payment outcome can be investigated. Server-owned
+setup metadata allows direct electronic orders that never contacted a provider
+to expire safely.
+
+Stale cleanup advances a stable creation-time and order-ID cursor through
+bounded pages, including pages whose orders all remain reserved. The forward
+payment recovery migration refreshes functions on databases that already
+recorded the earlier migration versions.
+
+Notification leases carry ownership tokens and distinguish pending work from
+already delivered work. BullMQ defers busy jobs until the lease expires without
+consuming ordinary failure attempts. Scheduler retries extend beyond the
+low-stock notification lease. External mail delivery remains at-least-once.
+
+Apply all `20261204` recovery migrations before the updated backend images.
+Scale and Portainer use distinct `ecomsaas` email and `ecomsaas-automation`
+queues consumed by the persistent worker. Their API delegates with
+`EMAIL_CONSUMER_ENABLED=false` and `AUTOMATION_QUEUE_ENABLED=true`. The demo
+executes directly with in-memory email handling. Both notification RPC versions
+remain available for upgrades and compatible backend rollback. Supported targets
+use the original boolean client or the versioned-v2 JSON client. Earlier
+unversioned JSON clients require patched images before rollback. Follow the
+[upgrade procedure and target table](../infra/terraform/README.md#backend-upgrade-and-rollback).
+
 > **Note:** This is a portfolio project with security being added progressively. Initial implementation focuses on core functionality with basic security measures. Production-grade security hardening will be implemented in later phases.
 
 ### Current Security Measures
@@ -659,6 +700,41 @@ Commit → GitHub Actions → Build → Test → Deploy
                             ↓
                     Production Environment
 ```
+
+## Local Hosting Strategy (Alternative to GCP)
+
+**Alternative to GCP**: Use a local Docker registry + Portainer for lightweight deployments without cloud infrastructure costs.
+
+### How It Works
+
+1. **Build images locally** with `scripts/ops/build-ecomsaas-images.sh`:
+
+   ```bash
+   scripts/ops/build-ecomsaas-images.sh --branch main
+   ```
+
+   - Generates tags like `localhost:5000/ecomsaas/api:<tag>` and `localhost:5000/ecomsaas/worker:<tag>`
+   - Pushes images to local Docker registry (`REGISTRY` env var, default `localhost:5000`)
+
+2. **Configure Portainer** to pull from the same registry:
+
+   ```bash
+   export ECOMSAAS_IMAGE_TAG=<output-from-build-script>
+   ```
+
+3. **Deploy via Portainer UI** using `docker-compose.ecomsaas.local.yml`. Set the variables from `portainer.env.example` in the stack UI, including registry, image tag, Redis password, and server credentials. The Compose file explicitly maps each service's settings and supports Git or upload deployment.
+
+### Environment Config Pattern
+
+Compose CLI reads `portainer.env` through `--env-file`. Portainer reads the same keys from stack variables. Both paths interpolate explicit service environments from `docker-compose.ecomsaas.local.yml`. Package-level `.env.prod.example` files describe standalone backend configuration. Keep live credential files outside Git and image contexts.
+
+### Deployment Flow
+
+```
+Build → Push to Registry → Portainer Pulls Image → Deploy via docker-compose.yml
+```
+
+This can avoid additional cloud compute charges on an existing host. Hardware, electricity, and external services still contribute to cost. The deployment includes the backend services. The two Next.js clients need separate hosting. See [deployment profiles, cost assumptions, and upgrades](../infra/terraform/README.md#deployment-profiles-and-costs).
 
 ## References
 

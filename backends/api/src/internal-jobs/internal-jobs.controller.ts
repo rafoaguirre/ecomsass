@@ -1,4 +1,6 @@
-import { Controller, Logger, Post, UseGuards } from '@nestjs/common';
+import { Controller, Inject, Optional, Logger, Post, UseGuards } from '@nestjs/common';
+import type { Queue } from '@ecomsaas/infrastructure/queue';
+import { AUTOMATION_QUEUE } from '../redis/redis.module';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import {
@@ -21,7 +23,8 @@ export class InternalJobsController {
   constructor(
     private readonly paymentReconciliation: ProcessPaymentReconciliation,
     private readonly lowStockAlerts: ProcessLowStockAlerts,
-    private readonly staleOrderCleanup: ProcessStaleOrderCleanup
+    private readonly staleOrderCleanup: ProcessStaleOrderCleanup,
+    @Optional() @Inject(AUTOMATION_QUEUE) private readonly automationQueue: Queue | null = null
   ) {}
 
   @Post('payment-reconciliation')
@@ -29,7 +32,12 @@ export class InternalJobsController {
     const triggeredAt = new Date().toISOString();
     this.logger.log(`Internal job triggered: payment-reconciliation at ${triggeredAt}`);
 
-    const result = await this.paymentReconciliation.execute({ triggeredAt });
+    const result = this.automationQueue
+      ? {
+          queued: true,
+          jobId: await this.automationQueue.add('cron.payment-reconciliation', { triggeredAt }),
+        }
+      : await this.paymentReconciliation.execute({ triggeredAt });
     return {
       job: 'payment-reconciliation',
       triggeredAt,
@@ -42,10 +50,13 @@ export class InternalJobsController {
     const triggeredAt = new Date().toISOString();
     this.logger.log(`Internal job triggered: low-stock at ${triggeredAt}`);
 
-    const result = await this.lowStockAlerts.execute({
+    const input = {
       triggeredAt,
       threshold: DEFAULT_LOW_STOCK_THRESHOLD,
-    });
+    };
+    const result = this.automationQueue
+      ? { queued: true, jobId: await this.automationQueue.add('cron.low-stock-alerts', input) }
+      : await this.lowStockAlerts.execute(input);
 
     return {
       job: 'low-stock',
@@ -59,10 +70,13 @@ export class InternalJobsController {
     const triggeredAt = new Date().toISOString();
     this.logger.log(`Internal job triggered: stale-orders at ${triggeredAt}`);
 
-    const result = await this.staleOrderCleanup.execute({
+    const input = {
       triggeredAt,
       maxAgeHours: DEFAULT_STALE_ORDER_MAX_AGE_HOURS,
-    });
+    };
+    const result = this.automationQueue
+      ? { queued: true, jobId: await this.automationQueue.add('cron.stale-order-cleanup', input) }
+      : await this.staleOrderCleanup.execute(input);
 
     return {
       job: 'stale-orders',

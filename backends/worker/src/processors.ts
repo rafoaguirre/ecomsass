@@ -32,8 +32,7 @@ export async function processPaymentReconciliation(
   childLog.info('Starting payment reconciliation', { triggeredAt: job.data.triggeredAt });
 
   if (!paymentReconciliation) {
-    childLog.warn('Payment reconciliation skipped - runner not configured');
-    return;
+    throw new Error('Payment reconciliation runner not configured');
   }
 
   const result = await paymentReconciliation.execute({
@@ -69,8 +68,7 @@ export async function processLowStockAlerts(
   });
 
   if (!lowStockAlerts) {
-    childLog.warn('Low-stock alerts skipped - runner not configured');
-    return;
+    throw new Error('Low-stock alerts runner not configured');
   }
 
   const result = await lowStockAlerts.execute({
@@ -107,8 +105,7 @@ export async function processStaleOrderCleanup(
   childLog.info('Scanning for stale orders', { maxAgeHours, triggeredAt: job.data.triggeredAt });
 
   if (!staleOrderCleanup) {
-    childLog.warn('Stale order cleanup skipped - runner not configured');
-    return;
+    throw new Error('Stale order cleanup runner not configured');
   }
 
   const result = await staleOrderCleanup.execute({

@@ -96,11 +96,23 @@ variable "vpc_egress" {
   description = "VPC egress setting when vpc_connector is set."
 }
 
+variable "binary_authorization_enabled" {
+  type    = bool
+  default = false
+}
+
 resource "google_cloud_run_v2_service" "this" {
   project  = var.project_id
   location = var.location
   name     = var.name
   ingress  = var.ingress
+
+  dynamic "binary_authorization" {
+    for_each = var.binary_authorization_enabled ? [1] : []
+    content {
+      use_default = true
+    }
+  }
 
   template {
     service_account = var.service_account_email

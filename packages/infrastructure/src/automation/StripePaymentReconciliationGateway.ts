@@ -1,5 +1,6 @@
 import type {
   PaymentReconciliationGateway,
+  PaymentCancellationGateway,
   ReconciledPaymentStatus,
 } from '@ecomsaas/application/ports';
 
@@ -16,10 +17,13 @@ interface StripePaymentIntent {
 interface StripePaymentClient {
   paymentIntents: {
     retrieve(paymentIntentId: string): Promise<StripePaymentIntent>;
+    cancel(paymentIntentId: string): Promise<StripePaymentIntent>;
   };
 }
 
-export class StripePaymentReconciliationGateway implements PaymentReconciliationGateway {
+export class StripePaymentReconciliationGateway
+  implements PaymentReconciliationGateway, PaymentCancellationGateway
+{
   constructor(private readonly stripe: StripePaymentClient) {}
 
   async lookupPaymentStatus(providerPaymentId: string): Promise<ReconciledPaymentStatus> {
@@ -34,6 +38,17 @@ export class StripePaymentReconciliationGateway implements PaymentReconciliation
       state: mapStripePaymentState(paymentIntent.status),
     };
   }
+
+  async cancelPayment(providerPaymentId: string): Promise<ReconciledPaymentStatus> {
+    const payment = await this.stripe.paymentIntents.cancel(providerPaymentId);
+    return {
+      providerPaymentId: payment.id,
+      rawStatus: payment.status,
+      state: mapStripePaymentState(payment.status),
+      amount: payment.amount,
+      currency: payment.currency,
+    };
+  }
 }
 
 export function mapStripePaymentState(status: string): ReconciledPaymentStatus['state'] {
@@ -46,7 +61,7 @@ export function mapStripePaymentState(status: string): ReconciledPaymentStatus['
     case 'requires_confirmation':
       return 'processing';
     case 'requires_payment_method':
-      return 'failed';
+      return 'pending';
     case 'canceled':
       return 'cancelled';
     default:

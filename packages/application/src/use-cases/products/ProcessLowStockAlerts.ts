@@ -4,6 +4,7 @@ import type {
   NotificationDeliveryStore,
   SendLowStockAlertInput,
 } from '../../ports';
+import { NotificationDeliveryBusyError } from '../../ports';
 
 export interface ProcessLowStockAlertsInput {
   readonly triggeredAt: string;
@@ -60,7 +61,10 @@ export class ProcessLowStockAlerts {
         },
       });
 
-      if (!claimed) {
+      if (claimed.status === 'busy') {
+        throw new NotificationDeliveryBusyError(claimed.retryAfterSeconds);
+      }
+      if (claimed.status === 'already_sent') {
         storesSkipped += 1;
         continue;
       }
@@ -79,9 +83,14 @@ export class ProcessLowStockAlerts {
 
       try {
         await this.alertNotifier.sendLowStockAlert(notification);
-        await this.deliveryStore.markDelivered({ channel, idempotencyKey });
+        await this.deliveryStore.markDelivered({
+          channel,
+          idempotencyKey,
+          leaseToken: claimed.leaseToken,
+        });
       } catch (error) {
         await this.deliveryStore.markFailed({
+          leaseToken: claimed.leaseToken,
           channel,
           idempotencyKey,
           errorMessage: toErrorMessage(error),

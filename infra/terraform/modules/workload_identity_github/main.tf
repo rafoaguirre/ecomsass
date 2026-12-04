@@ -34,6 +34,10 @@ variable "allowed_refs" {
   type        = list(string)
   default     = ["refs/heads/main"]
   description = "Allowed Git refs for the OIDC trust. Defaults to the protected main branch only."
+  validation {
+    condition     = length(var.allowed_refs) > 0
+    error_message = "An explicit Git ref allowlist is required for a deployment identity."
+  }
 }
 
 variable "allowed_workflow_refs" {
@@ -45,7 +49,7 @@ variable "allowed_workflow_refs" {
 variable "allowed_workflow_path" {
   type        = string
   default     = ""
-  description = "Optional workflow file path (e.g. owner/repo/.github/workflows/deploy.yml). When set, OIDC trust requires attribute.job_workflow_ref to start with '<path>@', allowing the same workflow file from any ref. Use together with an empty allowed_refs to allow any branch to run that workflow."
+  description = "Optional ordinary-workflow path (e.g. owner/repo/.github/workflows/deploy.yml). The ref must also satisfy allowed_refs."
 }
 
 variable "service_account_email" {
@@ -60,8 +64,8 @@ locals {
   attribute_conditions = compact([
     "attribute.repository == ${jsonencode(var.github_repository)}",
     length(local.quoted_refs) > 0 ? "attribute.ref in [${join(", ", local.quoted_refs)}]" : "",
-    length(local.quoted_workflow_refs) > 0 ? "attribute.job_workflow_ref in [${join(", ", local.quoted_workflow_refs)}]" : "",
-    var.allowed_workflow_path != "" ? "attribute.job_workflow_ref.startsWith(${jsonencode("${var.allowed_workflow_path}@")})" : "",
+    length(local.quoted_workflow_refs) > 0 ? "attribute.workflow_ref in [${join(", ", local.quoted_workflow_refs)}]" : "",
+    var.allowed_workflow_path != "" ? "attribute.workflow_ref.startsWith(${jsonencode("${var.allowed_workflow_path}@")})" : "",
   ])
 }
 
@@ -79,10 +83,10 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   display_name                       = "GitHub OIDC"
 
   attribute_mapping = {
-    "google.subject"             = "assertion.sub"
-    "attribute.repository"       = "assertion.repository"
-    "attribute.ref"              = "assertion.ref"
-    "attribute.job_workflow_ref" = "assertion.job_workflow_ref"
+    "google.subject"         = "assertion.sub"
+    "attribute.repository"   = "assertion.repository"
+    "attribute.ref"          = "assertion.ref"
+    "attribute.workflow_ref" = "assertion.workflow_ref"
   }
 
   attribute_condition = join(" && ", local.attribute_conditions)

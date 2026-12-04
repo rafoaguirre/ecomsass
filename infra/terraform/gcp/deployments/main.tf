@@ -53,7 +53,7 @@ locals {
 }
 
 module "api" {
-  source = "../../modules/cloud_run_service"
+  source = "../../modules/cloud_run_service_ci"
 
   project_id            = var.project_id
   location              = var.region
@@ -104,9 +104,10 @@ resource "google_cloud_scheduler_job" "jobs" {
   }
 
   retry_config {
-    retry_count          = 3
-    min_backoff_duration = "30s"
-    max_backoff_duration = "5m"
+    retry_count          = 5
+    max_retry_duration   = "1800s"
+    min_backoff_duration = "300s"
+    max_backoff_duration = "300s"
   }
 }
 
@@ -118,7 +119,24 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
   member   = "serviceAccount:${local.scheduler_sa}"
 }
 
-# DNS -------------------------------------------------------------------------
+# Register the custom Host with Cloud Run; DNS alone does not configure routing.
+# Verify ownership of public_base_domain in Google before applying this mapping.
+resource "google_cloud_run_domain_mapping" "api" {
+  project  = var.project_id
+  location = var.region
+  name     = local.api_public_domain
+
+  metadata {
+    namespace = var.project_id
+  }
+
+  spec {
+    route_name = module.api.name
+  }
+}
+
+# Keep demo DNS unproxied so Google can provision and renew the mapping's TLS
+# certificate. Subdomain mappings use Google's documented ghs.googlehosted.com.
 module "dns" {
   source = "../../modules/cloudflare_dns"
 
@@ -127,8 +145,8 @@ module "dns" {
     {
       name    = local.api_public_domain
       type    = "CNAME"
-      value   = replace(replace(module.api.url, "https://", ""), "/", "")
-      proxied = true
+      value   = "ghs.googlehosted.com"
+      proxied = false
     },
   ]
 }

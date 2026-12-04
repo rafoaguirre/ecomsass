@@ -41,10 +41,12 @@ module "registry" {
 # Runtime application secrets still live in Infisical. Secret Manager holds
 # only the bootstrap machine identity used by the workloads at process start.
 module "bootstrap_secrets" {
-  source     = "../../modules/secret_manager"
-  project_id = var.project_id
-  labels     = local.labels
-  secrets = {
+  source               = "../../modules/secret_manager"
+  project_id           = var.project_id
+  labels               = local.labels
+  secret_names         = ["INFISICAL_CLIENT_ID", "INFISICAL_CLIENT_SECRET"]
+  initial_secret_names = ["INFISICAL_CLIENT_ID", "INFISICAL_CLIENT_SECRET"]
+  initial_secret_values = {
     INFISICAL_CLIENT_ID     = var.infisical_client_id
     INFISICAL_CLIENT_SECRET = var.infisical_client_secret
   }

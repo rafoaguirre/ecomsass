@@ -1,32 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  FulfillmentType,
-  OrderModel,
-  OrderStatus,
-  PaymentMethod,
-  PaymentStatus,
-  type Order,
-  type Payment,
-} from '@ecomsaas/domain';
-import type {
-  IdGenerator,
-  PaymentReconciliationGateway,
-  PaymentReconciliationStore,
-} from '../../ports';
+import { OrderModel, OrderStatus, PaymentMethod, PaymentStatus } from '@ecomsaas/domain';
+import type { PaymentReconciliationGateway, PaymentReconciliationStore } from '../../ports';
 import { ProcessPaymentReconciliation } from './ProcessPaymentReconciliation';
 
-function createOrder(overrides: Partial<Order> = {}): OrderModel {
-  return OrderModel.fromData({
+function createOrder(): OrderModel {
+  return OrderModel.create({
     id: 'order-1',
     storeId: 'store-1',
     userId: 'user-1',
-    referenceId: 'ORD-0001',
-    status: OrderStatus.Placed,
+    referenceId: 'ORD-1',
     items: [
       {
         id: 'item-1',
         productId: 'product-1',
-        productName: 'Coffee Beans',
+        productName: 'Coffee',
         quantity: 2,
         unitPrice: { amount: 1000n, currency: 'CAD' },
         subtotal: { amount: 2000n, currency: 'CAD' },
@@ -34,8 +21,6 @@ function createOrder(overrides: Partial<Order> = {}): OrderModel {
         metadata: {},
       },
     ],
-    subtotal: { amount: 2000n, currency: 'CAD' },
-    total: { amount: 2000n, currency: 'CAD' },
     payment: {
       method: PaymentMethod.Stripe,
       status: PaymentStatus.Initiated,
@@ -43,121 +28,123 @@ function createOrder(overrides: Partial<Order> = {}): OrderModel {
       provider: 'stripe',
       providerPaymentId: 'pi_123',
     },
-    fulfillment: { type: FulfillmentType.Delivery },
-    notes: [],
-    metadata: {},
-    createdAt: new Date('2026-04-10T00:00:00.000Z'),
-    updatedAt: new Date('2026-04-10T00:00:00.000Z'),
-    ...overrides,
   });
 }
 
 describe('ProcessPaymentReconciliation', () => {
   let store: PaymentReconciliationStore;
   let gateway: PaymentReconciliationGateway;
-  let idGenerator: IdGenerator;
   let useCase: ProcessPaymentReconciliation;
+  const triggeredAt = '2026-12-04T10:00:00.000Z';
 
   beforeEach(() => {
     store = {
-      findOrdersNeedingReconciliation: vi.fn(),
-      saveOrder: vi.fn(),
-      recordPayment: vi.fn(),
+      findOrdersNeedingReconciliation: vi.fn().mockResolvedValue([createOrder()]),
+      savePaymentOutcome: vi.fn().mockResolvedValue('saved'),
     };
-
     gateway = {
-      lookupPaymentStatus: vi.fn(),
+      lookupPaymentStatus: vi.fn().mockResolvedValue({
+        providerPaymentId: 'pi_123',
+        state: 'paid',
+        rawStatus: 'succeeded',
+        amount: 2000,
+        currency: 'cad',
+      }),
     };
-
-    idGenerator = {
+    useCase = new ProcessPaymentReconciliation(store, gateway, {
       generate: vi.fn().mockReturnValue('generated-id'),
       generateBatch: vi.fn(),
-    };
-
-    useCase = new ProcessPaymentReconciliation(store, gateway, idGenerator);
+    });
   });
 
-  it('confirms placed orders when the provider reports payment success', async () => {
-    vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([createOrder()]);
-    vi.mocked(gateway.lookupPaymentStatus).mockResolvedValue({
-      providerPaymentId: 'pi_123',
-      state: 'paid',
-      rawStatus: 'succeeded',
-      amount: 2000,
-      currency: 'cad',
+  it('commits order confirmation and its ledger in one persistence operation', async () => {
+    expect(await useCase.execute({ triggeredAt })).toMatchObject({
+      ordersConfirmed: 1,
+      ordersSkipped: 0,
     });
-    vi.mocked(store.saveOrder).mockResolvedValue('saved');
-
-    const result = await useCase.execute({
-      triggeredAt: '2026-05-09T10:00:00.000Z',
-    });
-
-    expect(store.saveOrder).toHaveBeenCalledWith(
+    expect(store.savePaymentOutcome).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         status: OrderStatus.Confirmed,
         payment: expect.objectContaining({ status: PaymentStatus.Paid }),
       }),
-      OrderStatus.Placed
-    );
-    expect(store.recordPayment).toHaveBeenCalledWith(
-      expect.objectContaining<Partial<Payment>>({
+      expect.objectContaining({
+        status: OrderStatus.Placed,
+        payment: expect.objectContaining({ status: PaymentStatus.Initiated }),
+      }),
+      expect.objectContaining({
         orderId: 'order-1',
-        status: PaymentStatus.Paid,
         providerPaymentId: 'pi_123',
+        providerEventId: 'reconciliation:pi_123:PAID',
+        status: PaymentStatus.Paid,
       })
     );
-    expect(result).toEqual({
-      ordersEvaluated: 1,
-      ordersConfirmed: 1,
-      ordersFlagged: 0,
-      paymentStatusesUpdated: 0,
-      ordersSkipped: 0,
+  });
+
+  it('retries an aborted outcome with the same observation key', async () => {
+    vi.mocked(store.savePaymentOutcome).mockRejectedValueOnce(
+      new Error('ledger transaction failed')
+    );
+    await expect(useCase.execute({ triggeredAt })).rejects.toThrow('ledger transaction failed');
+    expect(await useCase.execute({ triggeredAt })).toMatchObject({ ordersConfirmed: 1 });
+    const calls = vi.mocked(store.savePaymentOutcome).mock.calls;
+    expect(calls[0]?.[2].providerEventId).toBe(calls[1]?.[2].providerEventId);
+    expect(calls[1]?.[1].payment.status).toBe(PaymentStatus.Initiated);
+  });
+
+  it('does not report confirmation when a concurrent payment transition wins', async () => {
+    vi.mocked(store.savePaymentOutcome).mockResolvedValue('conflict');
+    expect(await useCase.execute({ triggeredAt })).toMatchObject({
+      ordersConfirmed: 0,
+      ordersSkipped: 1,
     });
   });
 
-  it('flags failed remote payments for manual review', async () => {
-    vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([createOrder()]);
+  it('continues after a full batch of unresolved payments using a stable cursor', async () => {
+    const waiting = Array.from({ length: 100 }, (_, index) =>
+      OrderModel.fromData({ ...createOrder().toData(), id: `waiting-${index}` })
+    );
+    vi.mocked(store.findOrdersNeedingReconciliation)
+      .mockResolvedValueOnce(waiting)
+      .mockResolvedValueOnce([createOrder()]);
     vi.mocked(gateway.lookupPaymentStatus).mockResolvedValue({
       providerPaymentId: 'pi_123',
-      state: 'failed',
-      rawStatus: 'requires_payment_method',
-      failureReason: 'Card declined',
+      state: 'processing',
+      rawStatus: 'processing',
     });
-    vi.mocked(store.saveOrder).mockResolvedValue('saved');
-
-    const result = await useCase.execute({
-      triggeredAt: '2026-05-09T10:00:00.000Z',
-    });
-
-    expect(idGenerator.generate).toHaveBeenCalledWith('note');
-    expect(store.saveOrder).toHaveBeenCalledWith(
-      expect.objectContaining({
-        payment: expect.objectContaining({ status: PaymentStatus.Failed }),
-        notes: [
-          expect.objectContaining({
-            target: 'notification',
-            note: expect.stringContaining('Manual review required'),
-          }),
-        ],
-      }),
-      OrderStatus.Placed
-    );
-    expect(store.recordPayment).toHaveBeenCalledWith(
-      expect.objectContaining<Partial<Payment>>({
-        status: PaymentStatus.Failed,
-      })
-    );
-    expect(result).toEqual({
-      ordersEvaluated: 1,
-      ordersConfirmed: 0,
-      ordersFlagged: 1,
-      paymentStatusesUpdated: 0,
-      ordersSkipped: 0,
+    expect(await useCase.execute({ triggeredAt })).toMatchObject({ ordersEvaluated: 101 });
+    const last = waiting[99];
+    if (!last) throw new Error('Expected batch cursor');
+    expect(store.findOrdersNeedingReconciliation).toHaveBeenNthCalledWith(2, {
+      createdAt: last.createdAt,
+      id: last.id,
     });
   });
 
-  it('flags paid statuses for manual review when the provider amount does not match the order', async () => {
-    vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([createOrder()]);
+  it('repairs an existing paid summary missing its ledger without changing fulfillment', async () => {
+    const paid = createOrder().updatePayment({ status: PaymentStatus.Paid }).confirm();
+    vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([paid]);
+    const result = await useCase.execute({ triggeredAt });
+    expect(result).toMatchObject({ ordersConfirmed: 0, paymentStatusesUpdated: 1 });
+    expect(store.savePaymentOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({ status: OrderStatus.Confirmed }),
+      paid,
+      expect.objectContaining({ status: PaymentStatus.Paid })
+    );
+  });
+
+  it('preserves fulfillment state while updating an accepted order payment', async () => {
+    vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([
+      createOrder().confirm().markProcessing(),
+    ]);
+    await useCase.execute({ triggeredAt });
+    expect(store.savePaymentOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({ status: OrderStatus.Processing }),
+      expect.objectContaining({ status: OrderStatus.Processing }),
+      expect.anything()
+    );
+  });
+
+  it('flags mismatched paid amounts without confirming fulfillment', async () => {
     vi.mocked(gateway.lookupPaymentStatus).mockResolvedValue({
       providerPaymentId: 'pi_123',
       state: 'paid',
@@ -165,99 +152,93 @@ describe('ProcessPaymentReconciliation', () => {
       amount: 1500,
       currency: 'usd',
     });
-    vi.mocked(store.saveOrder).mockResolvedValue('saved');
-
-    const result = await useCase.execute({
-      triggeredAt: '2026-05-09T10:00:00.000Z',
+    expect(await useCase.execute({ triggeredAt })).toMatchObject({
+      ordersConfirmed: 0,
+      ordersFlagged: 1,
     });
-
-    expect(store.saveOrder).toHaveBeenCalledWith(
+    expect(store.savePaymentOutcome).toHaveBeenCalledWith(
       expect.objectContaining({
         status: OrderStatus.Placed,
         payment: expect.objectContaining({ status: PaymentStatus.Paid }),
         notes: [
-          expect.objectContaining({
-            target: 'notification',
-            note: expect.stringContaining('did not match the order total'),
-          }),
+          expect.objectContaining({ note: expect.stringContaining('Manual review required') }),
         ],
       }),
-      OrderStatus.Placed
+      expect.anything(),
+      expect.objectContaining({ amount: { amount: 1500n, currency: 'USD' } })
     );
-    expect(store.recordPayment).toHaveBeenCalledWith(
-      expect.objectContaining<Partial<Payment>>({
-        status: PaymentStatus.Paid,
-      })
-    );
-    expect(result).toEqual({
-      ordersEvaluated: 1,
-      ordersConfirmed: 0,
-      ordersFlagged: 1,
-      paymentStatusesUpdated: 0,
-      ordersSkipped: 0,
-    });
   });
 
-  it('updates in-flight payments to processing when the provider requires more time', async () => {
-    vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([
-      createOrder({
-        status: OrderStatus.Confirmed,
-        payment: {
-          method: PaymentMethod.Stripe,
-          status: PaymentStatus.Initiated,
-          amount: { amount: 2000n, currency: 'CAD' },
-          provider: 'stripe',
-          providerPaymentId: 'pi_123',
-        },
-      }),
-    ]);
+  it('keeps retryable payment-method failures eligible rather than recording terminal failure', async () => {
     vi.mocked(gateway.lookupPaymentStatus).mockResolvedValue({
       providerPaymentId: 'pi_123',
-      state: 'processing',
-      rawStatus: 'processing',
-      amount: 2000,
-      currency: 'cad',
+      state: 'pending',
+      rawStatus: 'requires_payment_method',
     });
-    vi.mocked(store.saveOrder).mockResolvedValue('saved');
-
-    const result = await useCase.execute({ triggeredAt: '2026-05-09T10:00:00.000Z' });
-
-    expect(store.saveOrder).toHaveBeenCalledWith(
+    expect(await useCase.execute({ triggeredAt })).toMatchObject({ paymentStatusesUpdated: 1 });
+    expect(store.savePaymentOutcome).toHaveBeenCalledWith(
       expect.objectContaining({
-        status: OrderStatus.Confirmed,
-        payment: expect.objectContaining({ status: PaymentStatus.Processing }),
+        payment: expect.objectContaining({ status: PaymentStatus.Pending }),
       }),
-      OrderStatus.Confirmed
+      expect.anything(),
+      expect.objectContaining({ status: PaymentStatus.Pending })
     );
-    expect(result).toEqual({
-      ordersEvaluated: 1,
-      ordersConfirmed: 0,
-      ordersFlagged: 0,
-      paymentStatusesUpdated: 1,
-      ordersSkipped: 0,
-    });
   });
 
-  it('skips orders when persistence hits an optimistic concurrency conflict', async () => {
-    vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([createOrder()]);
-    vi.mocked(gateway.lookupPaymentStatus).mockResolvedValue({
-      providerPaymentId: 'pi_123',
-      state: 'paid',
-      rawStatus: 'succeeded',
-      amount: 2000,
-      currency: 'cad',
-    });
-    vi.mocked(store.saveOrder).mockResolvedValue('conflict');
+  it.each([PaymentStatus.Processing, PaymentStatus.Failed])(
+    'returns a retryable %s payment to pending without releasing stock',
+    async (status) => {
+      vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([
+        createOrder().updatePayment({ status }),
+      ]);
+      vi.mocked(gateway.lookupPaymentStatus).mockResolvedValue({
+        providerPaymentId: 'pi_123',
+        state: 'pending',
+        rawStatus: 'requires_payment_method',
+      });
+      expect(await useCase.execute({ triggeredAt })).toMatchObject({ paymentStatusesUpdated: 1 });
+      expect(store.savePaymentOutcome).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: OrderStatus.Placed,
+          payment: expect.objectContaining({ status: PaymentStatus.Pending }),
+        }),
+        expect.objectContaining({ payment: expect.objectContaining({ status }) }),
+        expect.objectContaining({ status: PaymentStatus.Pending })
+      );
+    }
+  );
 
-    const result = await useCase.execute({ triggeredAt: '2026-05-09T10:00:00.000Z' });
-
-    expect(store.recordPayment).not.toHaveBeenCalled();
-    expect(result).toEqual({
-      ordersEvaluated: 1,
-      ordersConfirmed: 0,
-      ordersFlagged: 0,
-      paymentStatusesUpdated: 0,
-      ordersSkipped: 1,
-    });
+  it('processes healthy rows after an unavailable provider intent and reports a retryable failure', async () => {
+    vi.mocked(store.findOrdersNeedingReconciliation).mockResolvedValue([
+      OrderModel.fromData({ ...createOrder().toData(), id: 'unavailable' }),
+      createOrder(),
+    ]);
+    vi.mocked(gateway.lookupPaymentStatus).mockRejectedValueOnce(new Error('No such intent'));
+    await expect(useCase.execute({ triggeredAt })).rejects.toThrow(
+      'Order unavailable: No such intent'
+    );
+    expect(gateway.lookupPaymentStatus).toHaveBeenCalledTimes(2);
+    expect(store.savePaymentOutcome).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: 'order-1', status: OrderStatus.Confirmed }),
+      expect.anything(),
+      expect.anything()
+    );
   });
+
+  it.each(['processing', 'failed', 'cancelled'] as const)(
+    'commits the %s ledger with its summary',
+    async (state) => {
+      vi.mocked(gateway.lookupPaymentStatus).mockResolvedValue({
+        providerPaymentId: 'pi_123',
+        state,
+        rawStatus: state,
+      });
+      await useCase.execute({ triggeredAt });
+      const call = vi.mocked(store.savePaymentOutcome).mock.calls[0];
+      if (!call) throw new Error('Expected an atomic payment outcome');
+      const [updated, original, payment] = call;
+      expect(updated.payment.status).toBe(payment.status);
+      expect(original.payment.status).toBe(PaymentStatus.Initiated);
+    }
+  );
 });

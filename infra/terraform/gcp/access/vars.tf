@@ -16,12 +16,12 @@ variable "github_repository" {
 
 variable "github_allowed_refs" {
   type        = list(string)
-  default     = []
-  description = "Allowed Git refs for GitHub OIDC impersonation. Empty (the default) means any branch is allowed, relying on the workflow-path pin in main.tf to restrict which workflow file can authenticate."
+  default     = ["refs/heads/main"]
+  description = "Allowed Git refs for the deployment identity. Keep restricted to protected deployment refs."
 }
 
 variable "github_allowed_workflow_refs" {
   type        = list(string)
   default     = []
-  description = "Optional allowlist of fully-qualified workflow file refs (e.g. owner/repo/.github/workflows/deploy.yml@refs/heads/main). Empty (the default) means trust is governed by the workflow-path pin (any ref of deploy.yml is accepted)."
+  description = "Optional allowlist of fully-qualified workflow refs. Empty defaults to deploy.yml on main."
 }

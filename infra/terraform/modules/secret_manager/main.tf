@@ -15,9 +15,21 @@ variable "project_id" {
   type = string
 }
 
-variable "secrets" {
-  description = "Map of secret name => optional initial value. Use null to create the secret container only."
+variable "secret_names" {
+  description = "Non-sensitive names of the secret containers to create."
+  type        = set(string)
+}
+
+variable "initial_secret_names" {
+  description = "Non-sensitive names to initialize. Omit a name to create its container without a version."
+  type        = set(string)
+  default     = []
+}
+
+variable "initial_secret_values" {
+  description = "Initial values, indexed by initial_secret_names. Values never determine resource membership."
   type        = map(string)
+  sensitive   = true
   default     = {}
 }
 
@@ -27,10 +39,10 @@ variable "labels" {
 }
 
 resource "google_secret_manager_secret" "this" {
-  for_each = var.secrets
+  for_each = var.secret_names
 
   project   = var.project_id
-  secret_id = each.key
+  secret_id = each.value
   labels    = var.labels
 
   replication {
@@ -39,10 +51,10 @@ resource "google_secret_manager_secret" "this" {
 }
 
 resource "google_secret_manager_secret_version" "initial" {
-  for_each = { for k, v in var.secrets : k => v if length(v) > 0 }
+  for_each = var.initial_secret_names
 
   secret      = google_secret_manager_secret.this[each.key].id
-  secret_data = each.value
+  secret_data = var.initial_secret_values[each.key]
 }
 
 output "secret_ids" {

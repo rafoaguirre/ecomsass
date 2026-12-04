@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { OrderRepository } from '@ecomsaas/application/ports';
+import type { OrderPlacementStore, OrderRepository } from '@ecomsaas/application/ports';
 import { NotFoundError, err, ok, type Result } from '@ecomsaas/domain';
-import type { OrderModel, OrderStatus } from '@ecomsaas/domain';
+import { OrderModel, type CreateOrderInput, type OrderStatus } from '@ecomsaas/domain';
 import {
   type PersistedOrderRow,
   serializeOrderForSave,
@@ -20,8 +20,22 @@ import { applyPagination } from '../../common/database';
 // ---------------------------------------------------------------------------
 
 @Injectable()
-export class SupabaseOrderRepository implements OrderRepository {
+export class SupabaseOrderRepository implements OrderRepository, OrderPlacementStore {
   constructor(@Inject(SUPABASE_CLIENT) private readonly supabase: SupabaseClient) {}
+
+  async placeOrder(
+    input: Omit<CreateOrderInput, 'referenceId'>
+  ): Promise<Result<OrderModel, Error>> {
+    // The database replaces this provisional reference inside the transaction.
+    const draft = OrderModel.create({ ...input, referenceId: input.id });
+    const { orderPayload, itemPayloads } = serializeOrderForSave(draft);
+    const { data, error } = await this.supabase.rpc('place_order_atomic', {
+      p_order: orderPayload,
+      p_items: itemPayloads,
+    });
+    if (error) return err(new Error(`Failed to place order: ${error.message}`));
+    return ok(toOrderModel(data as PersistedOrderRow));
+  }
 
   async findById(id: string): Promise<Result<OrderModel, NotFoundError>> {
     const { data, error } = await this.supabase

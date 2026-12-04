@@ -10,6 +10,7 @@ export interface WorkerConfig {
   redis: RedisConnectionConfig;
   /** BullMQ queue name (must match the API producer). */
   queueName: string;
+  emailQueueName?: string;
   /** Node environment. */
   nodeEnv: string;
   /** Log level override. */
@@ -53,6 +54,7 @@ export const OPTIONAL_PRELOAD_KEYS = [
   'REDIS_TLS',
   'REDIS_CA_CERT_BASE64',
   'QUEUE_NAME',
+  'EMAIL_QUEUE_NAME',
   'NODE_ENV',
   'LOG_LEVEL',
   'SUPABASE_URL',
@@ -110,7 +112,8 @@ export function resolveConfig(): WorkerConfig {
 
   return {
     redis,
-    queueName: process.env['QUEUE_NAME'] ?? 'ecomsaas',
+    queueName: process.env['QUEUE_NAME'] ?? 'ecomsaas-automation',
+    emailQueueName: process.env['EMAIL_QUEUE_NAME'] ?? 'ecomsaas',
     nodeEnv: process.env['NODE_ENV'] ?? 'development',
     logLevel: process.env['LOG_LEVEL'] ?? 'info',
     supabase,

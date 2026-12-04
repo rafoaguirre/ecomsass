@@ -17,6 +17,7 @@ Identity and access are now split more cleanly by responsibility:
 
 - Terraform Cloud run identities are expected to be one service account per layer and one workload identity provider per workspace.
 - The bootstrap helper in `scripts/bootstrap_tfc_gcp.sh` now requires an explicit `--role-profile` and rejects the shared union profiles unless `--allow-shared-role-profile` is passed for break-glass use.
+- Scale bootstrap keeps project IAM grants separate from the explicit `--organization-id` organization-policy grant. Existing policy management stays enabled by default. Fresh projects outside an organization can opt out with `manage_org_policies=false`. Binary Authorization bootstrap includes both policy and attestor management permissions.
 - GitHub OIDC deployer service accounts are narrower than Terraform Cloud run identities. They only get repository-scoped Artifact Registry writer, `roles/run.developer` on the target Cloud Run service, and `roles/iam.serviceAccountUser` on the API runtime service account.
 - Runtime identities keep secret access scoped to the exact bootstrap or Redis-auth secrets they need.
 
@@ -42,7 +43,15 @@ What remains intentionally incomplete or opt-in:
 2. Add CI image signing and attestation, then enable Binary Authorization in a real environment.
 3. Apply and test the origin mTLS path in a non-production scale workspace and capture operator proof.
 4. Run a live IAM audit in GCP and compare deployed bindings against Terraform and bootstrap intent.
-5. Consider splitting GitHub image build and GitHub service deploy into separate identities if branch builds should continue while deployment stays main-only.
+5. Keep the deployment identity restricted to the protected deployment ref. If feature-branch publishing is added, provision a separate registry-only identity.
+
+## Regression fixes
+
+Deployment trust now uses GitHub's ordinary `workflow_ref` claim and defaults to main-only in both stacks. Bootstrap secret resource keys are independent of sensitive payloads. Demo custom-domain routing uses an explicit Cloud Run mapping with DNS-only records; scale TLS uses DNS-authorized Certificate Manager certificates behind Cloudflare. Worker configuration changes replace the VM so image updates actually roll out, and the uptime alert counts failed probes above zero. See `terraform/README.md` for domain ownership, certificate migration, validation, and rollout prerequisites.
+
+The worker bootstrap is rendered and executed in a host-command fixture during infra CI. Image checks start the actual container command, exercise HTTP startup and Redis-backed consumption, and use synthetic external-service credentials. PostgreSQL tests cover original-to-current upgrades and the earlier notification-contract repair. Scale delegates scheduled jobs and transactional email to its persistent worker. Each environment defaults to its own Infisical slug.
+
+The [cost guide](terraform/README.md#deployment-profiles-and-costs) describes existing-host, GCP demo, and paid scale deployments. The demo has a US$20 budget target and can fit free allowances at small usage. Tagged releases expire after 30 days subject to recent-version and stable deployment/rollback pins. Validate existing pins before enabling cleanup in an established repository.
 
 ## Operator Notes
 

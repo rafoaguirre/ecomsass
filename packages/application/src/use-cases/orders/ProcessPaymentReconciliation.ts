@@ -42,151 +42,193 @@ export class ProcessPaymentReconciliation {
       throw new Error('Invalid triggeredAt value for payment reconciliation');
     }
 
-    const orders = await this.store.findOrdersNeedingReconciliation();
+    let orders = await this.store.findOrdersNeedingReconciliation();
+    let ordersEvaluated = 0;
 
     let ordersConfirmed = 0;
     let ordersFlagged = 0;
     let paymentStatusesUpdated = 0;
     let ordersSkipped = 0;
+    const failures: Error[] = [];
 
-    for (const order of orders) {
-      const providerPaymentId = order.payment.providerPaymentId;
-      if (!providerPaymentId) {
-        ordersSkipped += 1;
-        continue;
-      }
-
-      const payment = await this.gateway.lookupPaymentStatus(providerPaymentId);
-
-      switch (payment.state) {
-        case 'paid': {
-          if (!hasMatchingPaymentAmount(order, payment)) {
-            const flaggedOrder = order
-              .updatePayment({
-                status: PaymentStatus.Paid,
-                providerPaymentId: payment.providerPaymentId,
-              })
-              .addNote({
-                id: this.idGenerator.generate('note'),
-                targetId: order.id,
-                target: 'notification',
-                note: buildAmountMismatchNote(order, payment, input.triggeredAt),
-                createdAt: triggeredAt,
-              });
-
-            const outcome = await this.store.saveOrder(flaggedOrder, order.status);
-            if (outcome === 'conflict') {
-              ordersSkipped += 1;
-              continue;
-            }
-
-            await this.store.recordPayment(
-              this.createPaymentRecord(order, payment, triggeredAt, PaymentStatus.Paid)
-            );
-            ordersFlagged += 1;
-            break;
+    while (orders.length > 0) {
+      ordersEvaluated += orders.length;
+      for (const order of orders) {
+        try {
+          const providerPaymentId = order.payment.providerPaymentId;
+          if (!providerPaymentId) {
+            ordersSkipped += 1;
+            continue;
           }
 
-          const updatedOrder =
-            order.status === OrderStatus.Placed
-              ? order
+          const payment = await this.gateway.lookupPaymentStatus(providerPaymentId);
+
+          switch (payment.state) {
+            case 'paid': {
+              if (!hasMatchingPaymentAmount(order, payment)) {
+                const flaggedOrder = order
                   .updatePayment({
                     status: PaymentStatus.Paid,
                     providerPaymentId: payment.providerPaymentId,
                   })
-                  .confirm()
-              : order.updatePayment({
-                  status: PaymentStatus.Paid,
+                  .addNote({
+                    id: this.idGenerator.generate('note'),
+                    targetId: order.id,
+                    target: 'notification',
+                    note: buildAmountMismatchNote(order, payment, input.triggeredAt),
+                    createdAt: triggeredAt,
+                  });
+
+                const outcome = await this.store.savePaymentOutcome(
+                  flaggedOrder,
+                  order,
+                  this.createPaymentRecord(order, payment, triggeredAt, PaymentStatus.Paid)
+                );
+                if (outcome === 'conflict') {
+                  ordersSkipped += 1;
+                  continue;
+                }
+
+                ordersFlagged += 1;
+                break;
+              }
+
+              const updatedOrder =
+                order.status === OrderStatus.Placed
+                  ? order
+                      .updatePayment({
+                        status: PaymentStatus.Paid,
+                        providerPaymentId: payment.providerPaymentId,
+                      })
+                      .confirm()
+                  : order.updatePayment({
+                      status: PaymentStatus.Paid,
+                      providerPaymentId: payment.providerPaymentId,
+                    });
+
+              const outcome = await this.store.savePaymentOutcome(
+                updatedOrder,
+                order,
+                this.createPaymentRecord(order, payment, triggeredAt, PaymentStatus.Paid)
+              );
+              if (outcome === 'conflict') {
+                ordersSkipped += 1;
+                continue;
+              }
+
+              if (order.status === OrderStatus.Placed) {
+                ordersConfirmed += 1;
+              } else {
+                paymentStatusesUpdated += 1;
+              }
+              break;
+            }
+
+            case 'processing': {
+              if (order.payment.status === PaymentStatus.Processing) {
+                ordersSkipped += 1;
+                continue;
+              }
+
+              const updatedOrder = order.updatePayment({
+                status: PaymentStatus.Processing,
+                providerPaymentId: payment.providerPaymentId,
+              });
+
+              const outcome = await this.store.savePaymentOutcome(
+                updatedOrder,
+                order,
+                this.createPaymentRecord(order, payment, triggeredAt, PaymentStatus.Processing)
+              );
+              if (outcome === 'conflict') {
+                ordersSkipped += 1;
+                continue;
+              }
+
+              paymentStatusesUpdated += 1;
+              break;
+            }
+
+            case 'failed':
+            case 'cancelled': {
+              const targetStatus =
+                payment.state === 'cancelled' ? PaymentStatus.Cancelled : PaymentStatus.Failed;
+
+              if (order.payment.status === targetStatus) {
+                ordersSkipped += 1;
+                continue;
+              }
+
+              const updatedOrder = order
+                .updatePayment({
+                  status: targetStatus,
                   providerPaymentId: payment.providerPaymentId,
+                })
+                .addNote({
+                  id: this.idGenerator.generate('note'),
+                  targetId: order.id,
+                  target: 'notification',
+                  note: buildManualReviewNote(payment, input.triggeredAt),
+                  createdAt: triggeredAt,
                 });
 
-          const outcome = await this.store.saveOrder(updatedOrder, order.status);
-          if (outcome === 'conflict') {
-            ordersSkipped += 1;
-            continue;
-          }
+              const outcome = await this.store.savePaymentOutcome(
+                updatedOrder,
+                order,
+                this.createPaymentRecord(order, payment, triggeredAt, targetStatus)
+              );
+              if (outcome === 'conflict') {
+                ordersSkipped += 1;
+                continue;
+              }
 
-          await this.store.recordPayment(
-            this.createPaymentRecord(order, payment, triggeredAt, PaymentStatus.Paid)
-          );
+              ordersFlagged += 1;
+              break;
+            }
 
-          if (order.status === OrderStatus.Placed) {
-            ordersConfirmed += 1;
-          } else {
-            paymentStatusesUpdated += 1;
+            case 'pending': {
+              if (order.payment.status === PaymentStatus.Pending) {
+                ordersSkipped += 1;
+                continue;
+              }
+              const outcome = await this.store.savePaymentOutcome(
+                order.updatePayment({ status: PaymentStatus.Pending }),
+                order,
+                this.createPaymentRecord(order, payment, triggeredAt, PaymentStatus.Pending)
+              );
+              if (outcome === 'conflict') {
+                ordersSkipped += 1;
+                continue;
+              }
+              paymentStatusesUpdated += 1;
+              break;
+            }
+            case 'unknown':
+            default:
+              ordersSkipped += 1;
+              break;
           }
-          break;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          failures.push(new Error(`Order ${order.id}: ${message}`, { cause: error }));
         }
-
-        case 'processing': {
-          if (order.payment.status === PaymentStatus.Processing) {
-            ordersSkipped += 1;
-            continue;
-          }
-
-          const updatedOrder = order.updatePayment({
-            status: PaymentStatus.Processing,
-            providerPaymentId: payment.providerPaymentId,
-          });
-
-          const outcome = await this.store.saveOrder(updatedOrder, order.status);
-          if (outcome === 'conflict') {
-            ordersSkipped += 1;
-            continue;
-          }
-
-          await this.store.recordPayment(
-            this.createPaymentRecord(order, payment, triggeredAt, PaymentStatus.Processing)
-          );
-          paymentStatusesUpdated += 1;
-          break;
-        }
-
-        case 'failed':
-        case 'cancelled': {
-          const targetStatus =
-            payment.state === 'cancelled' ? PaymentStatus.Cancelled : PaymentStatus.Failed;
-
-          if (order.payment.status === targetStatus) {
-            ordersSkipped += 1;
-            continue;
-          }
-
-          const updatedOrder = order
-            .updatePayment({
-              status: targetStatus,
-              providerPaymentId: payment.providerPaymentId,
-            })
-            .addNote({
-              id: this.idGenerator.generate('note'),
-              targetId: order.id,
-              target: 'notification',
-              note: buildManualReviewNote(payment, input.triggeredAt),
-              createdAt: triggeredAt,
-            });
-
-          const outcome = await this.store.saveOrder(updatedOrder, order.status);
-          if (outcome === 'conflict') {
-            ordersSkipped += 1;
-            continue;
-          }
-
-          await this.store.recordPayment(
-            this.createPaymentRecord(order, payment, triggeredAt, targetStatus)
-          );
-          ordersFlagged += 1;
-          break;
-        }
-
-        case 'unknown':
-        default:
-          ordersSkipped += 1;
-          break;
       }
+
+      if (orders.length < 100) break;
+      const last = orders[orders.length - 1];
+      if (!last) break;
+      orders = await this.store.findOrdersNeedingReconciliation({
+        createdAt: last.createdAt,
+        id: last.id,
+      });
     }
 
+    if (failures.length > 0) {
+      // Finish independent orders before asking the scheduler to retry failures.
+      throw new AggregateError(failures, failures.map((error) => error.message).join('\n'));
+    }
     return {
-      ordersEvaluated: orders.length,
+      ordersEvaluated,
       ordersConfirmed,
       ordersFlagged,
       paymentStatusesUpdated,
@@ -216,6 +258,8 @@ export class ProcessPaymentReconciliation {
       storeId: order.storeId,
       provider: order.payment.provider ?? 'stripe',
       providerPaymentId: payment.providerPaymentId,
+      // One observation per provider intent/status, stable across job retries.
+      providerEventId: `reconciliation:${payment.providerPaymentId}:${status}`,
       method: order.payment.method,
       status,
       amount,

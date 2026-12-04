@@ -76,3 +76,6 @@ begin
   return claimed_id is not null;
 end;
 $$;
+
+revoke execute on function public.claim_notification_delivery(text, text, integer, jsonb) from public, anon, authenticated;
+grant execute on function public.claim_notification_delivery(text, text, integer, jsonb) to service_role;

@@ -1,5 +1,9 @@
 import { ProcessStaleOrderCleanup } from '@ecomsaas/application/use-cases';
-import { SupabaseStaleOrderCleanupStore } from '@ecomsaas/infrastructure/automation';
+import {
+  StripePaymentReconciliationGateway,
+  SupabaseStaleOrderCleanupStore,
+} from '@ecomsaas/infrastructure/automation';
+import Stripe from 'stripe';
 import { createSupabaseClient } from '@ecomsaas/infrastructure/database';
 import type { Logger } from '@ecomsaas/infrastructure/logger';
 import type { WorkerConfig } from '../config.js';
@@ -21,5 +25,10 @@ export function createStaleOrderCleanupJobRunner(
     key: config.supabase.serviceRoleKey,
   });
 
-  return new ProcessStaleOrderCleanup(new SupabaseStaleOrderCleanupStore(supabase));
+  return new ProcessStaleOrderCleanup(
+    new SupabaseStaleOrderCleanupStore(supabase),
+    config.stripe
+      ? new StripePaymentReconciliationGateway(new Stripe(config.stripe.secretKey))
+      : undefined
+  );
 }

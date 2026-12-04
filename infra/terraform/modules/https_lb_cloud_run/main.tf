@@ -148,6 +148,12 @@ resource "google_compute_security_policy" "this" {
   name        = "${var.name}-armor"
   description = "Cloudflare-only ingress + managed WAF for ${var.name}."
 
+  # Only Cloudflare source ranges reach an allow/throttle rule. Trust the
+  # client-IP header it sets, so unrelated users do not share an edge-IP quota.
+  advanced_options_config {
+    user_ip_request_headers = ["CF-Connecting-IP"]
+  }
+
   # Default: deny everything that wasn't explicitly allowed below.
   rule {
     action      = "deny(403)"
@@ -190,7 +196,7 @@ resource "google_compute_security_policy" "this" {
       rate_limit_options {
         conform_action = "allow"
         exceed_action  = "deny(429)"
-        enforce_on_key = "IP"
+        enforce_on_key = "USER_IP"
         rate_limit_threshold {
           count        = var.rate_limit_threshold
           interval_sec = 60
@@ -240,20 +246,48 @@ resource "google_compute_url_map" "this" {
   default_service = google_compute_backend_service.this.id
 }
 
-resource "google_compute_managed_ssl_certificate" "this" {
+resource "google_certificate_manager_dns_authorization" "this" {
+  for_each = toset(var.domains)
+
+  project = var.project_id
+  name    = "${var.name}-${substr(sha1(each.value), 0, 8)}-dns"
+  domain  = each.value
+}
+
+# DNS authorization permits issue/renewal while Cloudflare remains the only
+# permitted origin client; HTTP visibility validation cannot satisfy that.
+resource "google_certificate_manager_certificate" "this" {
   project = var.project_id
   name    = "${var.name}-cert"
   managed {
-    domains = var.domains
+    domains            = var.domains
+    dns_authorizations = [for authorization in google_certificate_manager_dns_authorization.this : authorization.id]
   }
+}
+
+resource "google_certificate_manager_certificate_map" "this" {
+  project = var.project_id
+  name    = "${var.name}-cert-map"
+}
+
+resource "google_certificate_manager_certificate_map_entry" "this" {
+  for_each = toset(var.domains)
+
+  project      = var.project_id
+  name         = "${var.name}-${substr(sha1(each.value), 0, 8)}"
+  map          = google_certificate_manager_certificate_map.this.name
+  hostname     = each.value
+  certificates = [google_certificate_manager_certificate.this.id]
 }
 
 resource "google_compute_target_https_proxy" "this" {
   project           = var.project_id
   name              = "${var.name}-https-proxy"
   url_map           = google_compute_url_map.this.id
-  ssl_certificates  = [google_compute_managed_ssl_certificate.this.id]
+  certificate_map   = "//certificatemanager.googleapis.com/${google_certificate_manager_certificate_map.this.id}"
   server_tls_policy = var.enable_mtls ? var.server_tls_policy_id : null
+
+  depends_on = [google_certificate_manager_certificate_map_entry.this]
 }
 
 resource "google_compute_global_forwarding_rule" "this" {
@@ -276,4 +310,12 @@ output "ip_address" {
 
 output "security_policy_name" {
   value = google_compute_security_policy.this.name
+}
+
+output "dns_authorization_records" {
+  description = "DNS-only CNAME records required for certificate issuance and renewal."
+  value = {
+    for domain, authorization in google_certificate_manager_dns_authorization.this :
+    domain => authorization.dns_resource_record[0]
+  }
 }

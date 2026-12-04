@@ -22,7 +22,7 @@ describe('ProcessLowStockAlerts', () => {
     };
 
     deliveryStore = {
-      claim: vi.fn().mockResolvedValue(true),
+      claim: vi.fn().mockResolvedValue({ status: 'claimed', leaseToken: 'lease-1' }),
       markDelivered: vi.fn().mockResolvedValue(undefined),
       markFailed: vi.fn().mockResolvedValue(undefined),
     };
@@ -166,7 +166,7 @@ describe('ProcessLowStockAlerts', () => {
     expect(alertNotifier.sendLowStockAlert).not.toHaveBeenCalled();
   });
 
-  it('skips duplicate deliveries claimed by another instance', async () => {
+  it('skips deliveries already sent by another instance', async () => {
     vi.mocked(alertSource.findStoresNeedingAlerts).mockResolvedValue([
       {
         storeId: 'store-1',
@@ -185,7 +185,7 @@ describe('ProcessLowStockAlerts', () => {
         ],
       },
     ]);
-    vi.mocked(deliveryStore.claim).mockResolvedValue(false);
+    vi.mocked(deliveryStore.claim).mockResolvedValue({ status: 'already_sent' });
 
     const result = await useCase.execute({
       triggeredAt: '2026-05-09T06:00:00.000Z',
@@ -236,5 +236,24 @@ describe('ProcessLowStockAlerts', () => {
         errorMessage: 'mailer down',
       })
     );
+  });
+
+  it('fails retryably when an unsent notification is still leased', async () => {
+    vi.mocked(alertSource.findStoresNeedingAlerts).mockResolvedValue([
+      {
+        storeId: 'store-1',
+        storeName: 'Northwind',
+        storeSlug: 'northwind',
+        alertsEnabled: true,
+        recipientEmail: 'owner@example.test',
+        products: [],
+      },
+    ]);
+    vi.mocked(deliveryStore.claim).mockResolvedValue({ status: 'busy', retryAfterSeconds: 120 });
+    await expect(
+      useCase.execute({ triggeredAt: '2026-12-04T06:00:00Z', threshold: 5 })
+    ).rejects.toMatchObject({ name: 'NotificationDeliveryBusyError', retryAfterSeconds: 120 });
+    expect(alertNotifier.sendLowStockAlert).not.toHaveBeenCalled();
+    expect(deliveryStore.markDelivered).not.toHaveBeenCalled();
   });
 });

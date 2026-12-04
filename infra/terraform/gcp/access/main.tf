@@ -70,10 +70,8 @@ resource "google_service_account_iam_member" "deployer_api_runtime_user" {
 }
 
 # GitHub OIDC -----------------------------------------------------------------
-# Trust policy: any branch in this repo running .github/workflows/deploy.yml
-# can mint a GCP token. The deploy workflow itself gates the actual
-# `gcloud run deploy` step on `refs/heads/main`, so feature branches can
-# build and push images to Artifact Registry but cannot move Cloud Run.
+# Enforce the deployment ref and workflow in GCP, independently of editable
+# workflow step conditions. Feature branches do not receive this identity.
 module "github_oidc" {
   source = "../../modules/workload_identity_github"
 
@@ -82,7 +80,7 @@ module "github_oidc" {
   provider_id           = "github-provider"
   github_repository     = var.github_repository
   allowed_refs          = var.github_allowed_refs
-  allowed_workflow_refs = var.github_allowed_workflow_refs
+  allowed_workflow_refs = length(var.github_allowed_workflow_refs) > 0 ? var.github_allowed_workflow_refs : ["${var.github_repository}/.github/workflows/deploy.yml@refs/heads/main"]
   allowed_workflow_path = "${var.github_repository}/.github/workflows/deploy.yml"
   service_account_email = google_service_account.deployer.email
 

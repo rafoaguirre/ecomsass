@@ -4,3 +4,5 @@ export type { CreateEmailSenderOptions, CreatedEmailSender } from './createEmail
 export { ResendEmailSender, EmailError } from './ResendEmailSender';
 export type { ResendEmailConfig } from './ResendEmailSender';
 export { emailTemplates } from './templates';
+export { EmailJobHandlers, EMAIL_JOBS } from './EmailJobHandlers';
+export type { OrderConfirmationJobData, OrderStatusUpdateJobData } from './EmailJobHandlers';

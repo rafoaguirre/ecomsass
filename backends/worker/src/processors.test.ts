@@ -121,16 +121,14 @@ describe('processors', () => {
       );
     });
 
-    it('should warn when the payment reconciliation runner is not configured', async () => {
-      const { deps, logger } = createDeps({ paymentReconciliation: undefined });
+    it('should reject when the payment reconciliation runner is not configured', async () => {
+      const { deps } = createDeps({ paymentReconciliation: undefined });
       const job = makeJob<PaymentReconciliationData>('cron.payment-reconciliation', {
         triggeredAt: '2026-04-15T00:00:00.000Z',
       });
 
-      await processPaymentReconciliation(job, deps);
-
-      expect(logger.warn).toHaveBeenCalledWith(
-        'Payment reconciliation skipped - runner not configured'
+      await expect(processPaymentReconciliation(job, deps)).rejects.toThrow(
+        'Payment reconciliation runner not configured'
       );
     });
   });
@@ -179,15 +177,15 @@ describe('processors', () => {
       );
     });
 
-    it('should warn when the low-stock alert runner is not configured', async () => {
-      const { deps, logger } = createDeps({ lowStockAlerts: undefined });
+    it('should reject when the low-stock alert runner is not configured', async () => {
+      const { deps } = createDeps({ lowStockAlerts: undefined });
       const job = makeJob<LowStockAlertData>('cron.low-stock-alerts', {
         triggeredAt: '2026-04-15T06:00:00.000Z',
       });
 
-      await processLowStockAlerts(job, deps);
-
-      expect(logger.warn).toHaveBeenCalledWith('Low-stock alerts skipped - runner not configured');
+      await expect(processLowStockAlerts(job, deps)).rejects.toThrow(
+        'Low-stock alerts runner not configured'
+      );
     });
   });
 
@@ -235,16 +233,14 @@ describe('processors', () => {
       );
     });
 
-    it('should warn when the stale-order cleanup runner is not configured', async () => {
-      const { deps, logger } = createDeps({ staleOrderCleanup: undefined });
+    it('should reject when the stale-order cleanup runner is not configured', async () => {
+      const { deps } = createDeps({ staleOrderCleanup: undefined });
       const job = makeJob<StaleOrderCleanupData>('cron.stale-order-cleanup', {
         triggeredAt: '2026-04-15T03:00:00.000Z',
       });
 
-      await processStaleOrderCleanup(job, deps);
-
-      expect(logger.warn).toHaveBeenCalledWith(
-        'Stale order cleanup skipped - runner not configured'
+      await expect(processStaleOrderCleanup(job, deps)).rejects.toThrow(
+        'Stale order cleanup runner not configured'
       );
     });
   });

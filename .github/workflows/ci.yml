@@ -18,6 +18,37 @@ env:
   TURBO_TELEMETRY_DISABLED: 1
 
 jobs:
+  runtime-images:
+    name: Container startup (${{ matrix.name }})
+    needs: [secret-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - name: api-cloud-run
+            service: api
+            dockerfile: infra/docker/api.Dockerfile
+          - name: api-portainer
+            service: api
+            dockerfile: backends/api/Dockerfile
+          - name: worker
+            service: worker
+            dockerfile: backends/worker/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          load: true
+          tags: ecomsaas-ci:${{ matrix.name }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Exercise the image default command
+        run: bash scripts/ops/smoke-image.sh '${{ matrix.service }}' 'ecomsaas-ci:${{ matrix.name }}'
+
   secret-scan:
     name: Secret Scan
     runs-on: ubuntu-latest
@@ -50,12 +81,19 @@ jobs:
         id: changed-files
         uses: dorny/paths-filter@v3
         with:
+          predicate-quantifier: every
           filters: |
             code:
               - '**/*'
               - '!README.md'
               - '!docs/**'
               - '!**/*.md'
+
+      - name: Detect dependency changes
+        id: deps-changed
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
             deps:
               - 'pnpm-lock.yaml'
               - '**/package.json'
@@ -95,7 +133,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Audit dependencies
-        if: steps.changed-files.outputs.code == 'true' && steps.changed-files.outputs.deps == 'true'
+        if: steps.changed-files.outputs.code == 'true' && steps.deps-changed.outputs.deps == 'true'
         run: pnpm run audit
 
       - name: Build
@@ -113,6 +151,14 @@ jobs:
       - name: Unit tests
         if: steps.changed-files.outputs.code == 'true'
         run: pnpm test
+
+      - name: Deployment regression checks
+        if: steps.changed-files.outputs.code == 'true'
+        run: node --test scripts/ops/tests/*.test.mjs infra/tests/*.test.mjs
+
+      - name: PostgreSQL migration regression checks
+        if: steps.changed-files.outputs.code == 'true'
+        run: node --test test/db/*.test.mjs
 
       - name: API e2e tests
         if: steps.changed-files.outputs.code == 'true'

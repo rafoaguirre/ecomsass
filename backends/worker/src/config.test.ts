@@ -2,6 +2,19 @@ import { describe, it, expect } from 'vitest';
 import { resolveConfig } from './config.js';
 
 describe('resolveConfig', () => {
+  it('uses separate default queues for automation and email', () => {
+    const previous = { ...process.env };
+    try {
+      delete process.env['QUEUE_NAME'];
+      delete process.env['EMAIL_QUEUE_NAME'];
+      process.env['REDIS_URL'] = 'redis://localhost';
+      const config = resolveConfig();
+      expect(config.queueName).toBe('ecomsaas-automation');
+      expect(config.emailQueueName).toBe('ecomsaas');
+    } finally {
+      process.env = previous;
+    }
+  });
   function withEnv(env: Record<string, string>, fn: () => void): void {
     const prev = { ...process.env };
     Object.assign(process.env, env);
@@ -105,7 +118,7 @@ describe('resolveConfig', () => {
   it('should default queueName and logLevel', () => {
     withEnv({ REDIS_URL: 'redis://localhost' }, () => {
       const config = resolveConfig();
-      expect(config.queueName).toBe('ecomsaas');
+      expect(config.queueName).toBe('ecomsaas-automation');
       expect(config.logLevel).toBe('info');
       expect(config.runtimeMode).toBe('consumer');
       expect(config.consumer.enabled).toBe(true);

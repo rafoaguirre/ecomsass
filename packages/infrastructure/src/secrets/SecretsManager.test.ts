@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -147,6 +147,32 @@ describe('createSecretsManager', () => {
 });
 
 describe('InfisicalSecretsManager', () => {
+  it('recognizes the pinned SDK v5 missing-secret error format', async () => {
+    const failure = new Error(
+      '[URL=/api/v3/secrets/raw/OPTIONAL] [Method=GET] [StatusCode=404] Secret not found'
+    );
+    failure.name = 'InfisicalSDKRequestError';
+    const manager = new InfisicalSecretsManager({ getSecret: vi.fn().mockRejectedValue(failure) });
+    expect(await manager.get('OPTIONAL')).toBeUndefined();
+  });
+
+  it('maps a missing remote secret to absence but still rejects required keys', async () => {
+    const manager = new InfisicalSecretsManager({
+      getSecret: vi.fn().mockRejectedValue({ statusCode: 404 }),
+    });
+
+    expect(await manager.get('OPTIONAL')).toBeUndefined();
+    await expect(manager.getRequired('REQUIRED')).rejects.toThrow(SecretNotFoundError);
+  });
+
+  it.each([401, 403, 500])('propagates provider errors with HTTP status %s', async (statusCode) => {
+    const failure = { statusCode };
+    const manager = new InfisicalSecretsManager({
+      getSecret: vi.fn().mockRejectedValue(failure),
+    });
+    await expect(manager.get('KEY')).rejects.toBe(failure);
+  });
+
   it('should fetch from client and cache values', async () => {
     let calls = 0;
     const manager = new InfisicalSecretsManager({
@@ -228,6 +254,51 @@ describe('resolveSecretsManagerOptionsFromEnv', () => {
 });
 
 describe('bootstrapEnvWithSecrets', () => {
+  it('boots with absent optional Infisical keys without masking required-key failures', async () => {
+    const manager = new InfisicalSecretsManager({
+      getSecret: vi.fn().mockImplementation(async (key: string) => {
+        if (key === 'REQUIRED') return 'configured';
+        throw { statusCode: 404 };
+      }),
+    });
+    const env: Record<string, string | undefined> = {};
+    await expect(
+      bootstrapEnvWithSecrets({
+        manager,
+        env,
+        requiredKeys: ['REQUIRED'],
+        optionalKeys: ['OPTIONAL'],
+      })
+    ).resolves.toEqual({ REQUIRED: 'configured' });
+    expect(env).toEqual({ REQUIRED: 'configured' });
+    await expect(
+      bootstrapEnvWithSecrets({ manager, env, requiredKeys: ['MISSING'] })
+    ).rejects.toThrow(SecretNotFoundError);
+  });
+
+  it('does not fetch optional values already supplied by the environment', async () => {
+    const client = { getSecret: vi.fn().mockRejectedValue(new Error('provider unavailable')) };
+    const manager = new InfisicalSecretsManager(client);
+    await expect(
+      bootstrapEnvWithSecrets({ manager, env: { PORT: '3000' }, optionalKeys: ['PORT'] })
+    ).resolves.toEqual({ PORT: '3000' });
+    expect(client.getSecret).not.toHaveBeenCalled();
+  });
+
+  it('fetches an existing optional value when overwrite is explicitly requested', async () => {
+    const client = { getSecret: vi.fn().mockResolvedValue('4000') };
+    const manager = new InfisicalSecretsManager(client);
+    const env = { PORT: '3000' };
+    await bootstrapEnvWithSecrets({
+      manager,
+      env,
+      optionalKeys: ['PORT'],
+      overwriteExisting: true,
+    });
+    expect(env.PORT).toBe('4000');
+    expect(client.getSecret).toHaveBeenCalledWith('PORT');
+  });
+
   it('should resolve required and optional keys and attach them to env', async () => {
     const manager = new InMemorySecretsManager();
     await manager.set('A', '1');

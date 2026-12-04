@@ -1,5 +1,8 @@
 import { BullMQQueue } from '@ecomsaas/infrastructure/queue';
 import { createLogger } from '@ecomsaas/infrastructure/logger';
+import { createSupabaseClient } from '@ecomsaas/infrastructure/database';
+import { SupabaseNotificationDeliveryStore } from '@ecomsaas/infrastructure/automation';
+import { createEmailSender, EmailJobHandlers } from '@ecomsaas/infrastructure/email';
 import { bootstrapEnvWithSecrets, loadLocalEnvFiles } from '@ecomsaas/infrastructure/secrets';
 import { OPTIONAL_PRELOAD_KEYS, resolveConfig } from './config.js';
 import { createLowStockAlertJobRunner } from './low-stock/createLowStockAlertJobRunner.js';
@@ -71,7 +74,33 @@ async function main(): Promise<void> {
   };
 
   // 7. Register job processors only when the runtime should consume jobs.
+  let emailQueue: BullMQQueue | undefined;
   if (config.consumer.enabled) {
+    if (config.supabase) {
+      const emailQueueName = config.emailQueueName ?? 'ecomsaas';
+      if (emailQueueName === config.queueName) {
+        throw new Error('EMAIL_QUEUE_NAME must differ from the automation QUEUE_NAME');
+      }
+      emailQueue = new BullMQQueue({
+        name: emailQueueName,
+        connection: {
+          host: config.redis.host,
+          port: config.redis.port,
+          password: config.redis.password,
+          db: config.redis.db,
+          username: config.redis.username,
+          ...(config.redis.tls ? { tls: config.redis.ca ? { ca: config.redis.ca } : {} } : {}),
+        },
+      });
+      const supabase = createSupabaseClient({
+        url: config.supabase.url,
+        key: config.supabase.serviceRoleKey,
+      });
+      const { sender } = createEmailSender(config.email);
+      new EmailJobHandlers(sender, emailQueue, new SupabaseNotificationDeliveryStore(supabase), {
+        log: (message) => logger.info(message),
+      }).register();
+    }
     queue.process<PaymentReconciliationData>(WORKER_JOBS.PAYMENT_RECONCILIATION, async (job) =>
       processPaymentReconciliation(job, deps)
     );
@@ -114,6 +143,7 @@ async function main(): Promise<void> {
 
     try {
       await queue.close();
+      await emailQueue?.close();
       logger.info('Queue connections closed');
     } catch (error) {
       logger.error('Error closing queue', error);

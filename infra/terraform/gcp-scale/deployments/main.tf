@@ -52,7 +52,7 @@ locals {
       ENVIRONMENT              = var.environment
       SECRETS_PROVIDER         = "infisical"
       INFISICAL_PROJECT_ID     = var.infisical_project_id
-      INFISICAL_ENVIRONMENT    = var.infisical_environment
+      INFISICAL_ENVIRONMENT    = coalesce(var.infisical_environment, var.environment)
       INFISICAL_SECRET_PATH    = var.infisical_secret_path
       AUTOMATION_INVOKER_EMAIL = local.scheduler_sa
     },
@@ -70,7 +70,7 @@ locals {
     REDIS_TLS  = "true"
   }
 
-  effective_server_tls_policy_id = coalesce(var.server_tls_policy_id, try(module.origin_mtls[0].server_tls_policy_id, null))
+  effective_server_tls_policy_id = var.server_tls_policy_id != null ? var.server_tls_policy_id : try(module.origin_mtls[0].server_tls_policy_id, null)
 }
 
 # Enforce that mTLS and Binary Authorization are fully specified when enabled.
@@ -98,7 +98,13 @@ module "worker" {
   assign_public_ip      = var.worker_assign_public_ip
   enable_iap_ssh        = var.worker_enable_iap_ssh
 
-  container_env = merge(local.runtime_env, local.redis_env)
+  # API email consumers and automation consumers must not compete for jobs
+  # whose handlers exist only in the other runtime.
+  container_env = merge(local.runtime_env, local.redis_env, {
+    QUEUE_NAME       = "ecomsaas-automation"
+    EMAIL_QUEUE_NAME = "ecomsaas"
+    WORKER_MODE      = "consumer"
+  })
 
   secret_env = merge(local.bootstrap_secret_env, {
     REDIS_PASSWORD       = google_secret_manager_secret.redis_auth.secret_id
@@ -217,28 +223,39 @@ module "vpc_connector" {
 module "api" {
   source = "../../modules/cloud_run_service"
 
-  project_id            = var.project_id
-  location              = var.region
-  name                  = "ecomsaas-api"
-  image                 = local.api_image
-  service_account_email = local.api_sa
-  min_instances         = var.api_min_instances
-  max_instances         = var.api_max_instances
-  cpu                   = local.is_prod ? "2" : "1"
-  memory                = local.is_prod ? "1Gi" : "512Mi"
-  container_port        = 3000
-  allow_unauthenticated = true
-  ingress               = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+  project_id                   = var.project_id
+  location                     = var.region
+  name                         = "ecomsaas-api"
+  image                        = local.api_image
+  service_account_email        = local.api_sa
+  min_instances                = var.api_min_instances
+  max_instances                = var.api_max_instances
+  cpu                          = local.is_prod ? "2" : "1"
+  memory                       = local.is_prod ? "1Gi" : "512Mi"
+  container_port               = 3000
+  allow_unauthenticated        = true
+  ingress                      = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+  binary_authorization_enabled = var.enable_binary_authorization
 
   vpc_connector = module.vpc_connector.id
   vpc_egress    = "PRIVATE_RANGES_ONLY"
 
-  env = merge(local.runtime_env, local.redis_env)
+  env = merge(local.runtime_env, local.redis_env, {
+    EMAIL_CONSUMER_ENABLED   = "false"
+    AUTOMATION_QUEUE_ENABLED = "true"
+  })
 
   secret_env = merge(local.bootstrap_secret_env, {
     REDIS_PASSWORD       = google_secret_manager_secret.redis_auth.secret_id
     REDIS_CA_CERT_BASE64 = google_secret_manager_secret.redis_ca.secret_id
   })
+
+  depends_on = [
+    google_secret_manager_secret_version.redis_auth,
+    google_secret_manager_secret_version.redis_ca,
+    google_secret_manager_secret_iam_member.redis_auth_api,
+    google_secret_manager_secret_iam_member.redis_ca_api,
+  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "deployer_developer" {
@@ -302,6 +319,7 @@ module "audit_logs" {
 module "org_policies" {
   source     = "../../modules/org_policies"
   project_id = var.project_id
+  enabled    = var.manage_org_policies
 }
 
 module "binary_authorization" {
@@ -339,9 +357,10 @@ resource "google_cloud_scheduler_job" "jobs" {
   }
 
   retry_config {
-    retry_count          = 3
-    min_backoff_duration = "30s"
-    max_backoff_duration = "5m"
+    retry_count          = 5
+    max_retry_duration   = "1800s"
+    min_backoff_duration = "300s"
+    max_backoff_duration = "300s"
   }
 }
 
@@ -357,6 +376,18 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
 }
 
 # DNS -------------------------------------------------------------------------
+# Validation stays DNS-only even though application traffic is proxied.
+resource "cloudflare_record" "certificate_validation" {
+  for_each = module.api_lb.dns_authorization_records
+
+  zone_id = var.cloudflare_zone_id
+  name    = trimsuffix(each.value.name, ".")
+  type    = each.value.type
+  content = trimsuffix(each.value.data, ".")
+  ttl     = 300
+  proxied = false
+}
+
 # Cloudflare proxies the public hostname onto the GCP HTTPS LB anycast IP.
 # Because Cloud Run ingress is INTERNAL_LOAD_BALANCER, the *.run.app URL is
 # unreachable publicly — Cloudflare is now a true enforcement boundary.

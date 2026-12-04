@@ -6,14 +6,10 @@ name: Deploy API (gcp demo)
 # or all OIDC token exchanges to GCP will start failing.
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - 'backends/api/**'
-      - 'packages/**'
-      - 'infra/docker/api.Dockerfile'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/deploy.yml'
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       reason:
@@ -23,10 +19,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
-  group: deploy-api-${{ github.ref }}
+  group: deploy-api-main
   cancel-in-progress: false
 
 env:
@@ -34,22 +31,49 @@ env:
   ARTIFACT_REGISTRY_REPO: ${{ vars.ARTIFACT_REGISTRY_REPO || 'ecomsaas-images' }}
   CLOUD_RUN_API_SERVICE: ${{ vars.CLOUD_RUN_API_SERVICE || 'ecomsaas-api' }}
   IMAGE_NAME: api
+  DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
   build-and-deploy:
     name: Build, push and deploy API
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - name: Require successful CI for the exact deployment commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const sha = process.env.DEPLOY_SHA;
+            const { owner, repo } = context.repo;
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: 'ci.yml', head_sha: sha,
+              branch: 'main', event: 'push', status: 'completed', per_page: 100,
+            });
+            if (!data.workflow_runs.some(run => run.head_sha === sha && run.conclusion === 'success')) {
+              throw new Error(`Deployment requires successful CI (including secret scanning) for ${sha}`);
+            }
+            const { data: main } = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
+            if (main.commit.sha !== sha) {
+              throw new Error(`Refusing to deploy superseded commit ${sha}; main is ${main.commit.sha}`);
+            }
 
       - name: Compute image tags from branch name
         id: tags
         shell: bash
         env:
-          BRANCH_NAME: ${{ github.ref_name }}
+          BRANCH_NAME: main
         run: |
           set -euo pipefail
 
@@ -65,7 +89,7 @@ jobs:
           SAN="$(printf '%s' "$SAN" | sed -E 's#[-.]+$##')"
           if [ -z "$SAN" ]; then SAN="branch"; fi
 
-          SHORT_SHA="${GITHUB_SHA:0:7}"
+          SHORT_SHA="${DEPLOY_SHA:0:7}"
           IMMUTABLE="${SAN}-${SHORT_SHA}"
 
           echo "branch_tag=$SAN" >> "$GITHUB_OUTPUT"
@@ -114,28 +138,36 @@ jobs:
           echo "tags=${TAGS[*]}" >> "$GITHUB_OUTPUT"
           echo "deploy_image=${BASE}:${IMMUTABLE_TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push image
+      - name: Build image for runtime verification
         uses: docker/build-push-action@v6
         with:
           context: .
           file: infra/docker/api.Dockerfile
-          push: true
+          load: true
           tags: ${{ steps.image.outputs.tags }}
           provenance: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Deploy new revision to Cloud Run
-        # Hard gate: only the protected main branch can move Cloud Run, even
-        # though the GCP OIDC trust allows any branch to push images. This is
-        # intentional defense-in-depth: a misconfigured trust on the GCP side
-        # cannot turn a feature-branch push into a prod deploy because this
-        # job-level guard runs in GitHub Actions before any deploy call.
-        if: github.ref == 'refs/heads/main'
+      - name: Verify default container startup and HTTP
+        env:
+          IMAGE: ${{ steps.image.outputs.deploy_image }}
+        run: bash scripts/ops/smoke-image.sh api "$IMAGE"
+
+      - name: Publish verified image
+        env:
+          IMAGE_TAGS: ${{ steps.image.outputs.tags }}
         run: |
           set -euo pipefail
-          gcloud run deploy "${CLOUD_RUN_API_SERVICE}" \
-            --project "${{ vars.GCP_PROJECT_ID }}" \
-            --region "${GCP_REGION}" \
-            --image "${{ steps.image.outputs.deploy_image }}" \
-            --quiet
+          IFS=',' read -r -a tags <<< "$IMAGE_TAGS"
+          for tag in "${tags[@]}"; do
+            docker push "$tag"
+          done
+
+      - name: Deploy new revision to Cloud Run
+        # The GCP identity policy also restricts impersonation to main.
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          IMAGE: ${{ steps.image.outputs.deploy_image }}
+          DEPLOYMENT_ENV: demo
+        run: bash scripts/ops/deploy-api-image.sh

@@ -154,6 +154,8 @@ Start the current local infrastructure stack, which provisions Redis and the sta
 docker compose up -d
 ```
 
+**Portainer deployment** uses the API, persistent worker, and authenticated Redis on your existing host. Build and test the actual image startup with `scripts/ops/build-ecomsaas-images.sh`. For Compose CLI, copy `portainer.env.example` to `portainer.env`, configure credentials and the published tag, then run `docker compose --env-file portainer.env -f docker-compose.ecomsaas.local.yml up -d`. For Portainer Git or upload deployment, enter those same variables in the stack UI. Each service receives an explicit subset of variables from Compose. The Docker host must reach the configured registry. See [deployment profiles and costs](./infra/terraform/README.md#deployment-profiles-and-costs).
+
 ### Environment Setup
 
 Copy each `.env.example` and fill in your values:
@@ -185,6 +187,14 @@ cp clients/vendor/.env.example clients/vendor/.env.local
 # Apply all migrations to your Supabase database
 npx supabase db push
 ```
+
+Apply all recovery migrations dated `20261204` before the matching backend images.
+The notification upgrade preserves the original boolean RPC for running older
+clients and introduces `claim_notification_delivery_v2` for fenced consumers.
+Environments that applied the earlier JSON-returning version require a drained
+consumer rollout. Rollback targets must use the original boolean or versioned-v2
+notification contract. Earlier unversioned JSON-client images require a patched
+image. Follow the [upgrade and rollback procedure](./infra/terraform/README.md#backend-upgrade-and-rollback).
 
 ### Running Services
 

@@ -8,10 +8,17 @@ terraform {
   }
 }
 
-# CIS-aligned project-level org policy baseline. Applied at project scope so
-# the module is safe to use without org-level admin permissions.
+# Project policy overrides still require organization-policy administration.
+# Existing policies stay managed by default. Disabling plans removal of those
+# overrides, so established environments need a deliberate ownership handoff.
 
 variable "project_id" { type = string }
+
+variable "enabled" {
+  type        = bool
+  default     = true
+  description = "Manage project policy overrides. Existing managed policies require an explicit ownership handoff before disabling."
+}
 
 variable "boolean_constraints" {
   type        = map(bool)
@@ -29,7 +36,7 @@ variable "boolean_constraints" {
 }
 
 resource "google_project_organization_policy" "boolean" {
-  for_each = var.boolean_constraints
+  for_each = var.enabled ? var.boolean_constraints : {}
 
   project    = var.project_id
   constraint = startswith(each.key, "constraints/") ? each.key : "constraints/${each.key}"

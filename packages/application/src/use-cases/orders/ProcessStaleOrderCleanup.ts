@@ -1,4 +1,10 @@
-import type { StaleOrderCleanupStore } from '../../ports';
+import { OrderStatus, PaymentMethod, PaymentStatus } from '@ecomsaas/domain';
+import { STALE_ORDER_BATCH_SIZE } from '../../ports';
+import type {
+  PaymentCancellationGateway,
+  PaymentReconciliationGateway,
+  StaleOrderCleanupStore,
+} from '../../ports';
 
 export interface ProcessStaleOrderCleanupInput {
   readonly triggeredAt: string;
@@ -16,7 +22,10 @@ export interface ProcessStaleOrderCleanupResult {
  * Cancels orders that stayed in the placed state beyond the configured age.
  */
 export class ProcessStaleOrderCleanup {
-  constructor(private readonly orderStore: StaleOrderCleanupStore) {}
+  constructor(
+    private readonly orderStore: StaleOrderCleanupStore,
+    private readonly paymentGateway?: PaymentReconciliationGateway & PaymentCancellationGateway
+  ) {}
 
   async execute(input: ProcessStaleOrderCleanupInput): Promise<ProcessStaleOrderCleanupResult> {
     const triggeredAt = new Date(input.triggeredAt);
@@ -29,32 +38,99 @@ export class ProcessStaleOrderCleanup {
     }
 
     const placedBefore = new Date(triggeredAt.getTime() - input.maxAgeHours * 60 * 60 * 1000);
-    const orders = await this.orderStore.findStaleOrders({ placedBefore });
+    let orders = await this.orderStore.findStaleOrders({ placedBefore });
+    let ordersEvaluated = 0;
 
     let ordersCancelled = 0;
     let ordersSkipped = 0;
     let unitsReleased = 0;
+    const failures: Error[] = [];
 
-    for (const order of orders) {
-      if (!order.canCancel()) {
-        ordersSkipped += 1;
-        continue;
+    while (orders.length > 0) {
+      ordersEvaluated += orders.length;
+      for (const order of orders) {
+        try {
+          if (
+            order.status !== OrderStatus.Placed ||
+            ![
+              PaymentStatus.Pending,
+              PaymentStatus.Initiated,
+              PaymentStatus.Processing,
+              PaymentStatus.Failed,
+              PaymentStatus.Cancelled,
+            ].includes(order.payment.status)
+          ) {
+            ordersSkipped += 1;
+            continue;
+          }
+
+          const providerPaymentId = order.payment.providerPaymentId;
+          if (providerPaymentId) {
+            if (order.payment.provider !== 'stripe' || !this.paymentGateway) {
+              ordersSkipped += 1;
+              continue;
+            }
+            const payment = await this.paymentGateway.lookupPaymentStatus(providerPaymentId);
+            if (
+              payment.providerPaymentId !== providerPaymentId ||
+              !['pending', 'failed', 'cancelled'].includes(payment.state)
+            ) {
+              ordersSkipped += 1;
+              continue;
+            }
+            if (payment.state !== 'cancelled') {
+              // A cancellation race/error must leave stock reserved. Retrying a job
+              // after a confirmed provider cancellation is safe even if DB save failed.
+              const cancelled = await this.paymentGateway.cancelPayment(providerPaymentId);
+              if (
+                cancelled.providerPaymentId !== providerPaymentId ||
+                cancelled.state !== 'cancelled'
+              ) {
+                ordersSkipped += 1;
+                continue;
+              }
+            }
+          } else if (
+            order.payment.status === PaymentStatus.Processing ||
+            (order.metadata.paymentSetup !== 'not_started' &&
+              (order.payment.method !== PaymentMethod.Cash || order.payment.provider))
+          ) {
+            // Missing provider IDs can mean setup timed out after creating an intent.
+            // Keep these reservations for reconciliation/manual investigation.
+            ordersSkipped += 1;
+            continue;
+          }
+
+          const cancelledOrder = order.cancel().updatePayment({ status: PaymentStatus.Cancelled });
+          const outcome = await this.orderStore.cancelOrder(cancelledOrder, order);
+
+          if (outcome === 'conflict') {
+            ordersSkipped += 1;
+            continue;
+          }
+
+          ordersCancelled += 1;
+          unitsReleased += order.items.reduce((sum, item) => sum + item.quantity, 0);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          failures.push(new Error(`Order ${order.id}: ${message}`, { cause: error }));
+        }
       }
 
-      const cancelledOrder = order.cancel();
-      const outcome = await this.orderStore.cancelOrder(cancelledOrder, order.status);
-
-      if (outcome === 'conflict') {
-        ordersSkipped += 1;
-        continue;
-      }
-
-      ordersCancelled += 1;
-      unitsReleased += order.items.reduce((sum, item) => sum + item.quantity, 0);
+      if (orders.length < STALE_ORDER_BATCH_SIZE) break;
+      const last = orders[orders.length - 1];
+      if (!last) break;
+      orders = await this.orderStore.findStaleOrders({
+        placedBefore,
+        after: { createdAt: last.createdAt, id: last.id },
+      });
     }
 
+    if (failures.length > 0) {
+      throw new AggregateError(failures, failures.map((error) => error.message).join('\n'));
+    }
     return {
-      ordersEvaluated: orders.length,
+      ordersEvaluated,
       ordersCancelled,
       ordersSkipped,
       unitsReleased,

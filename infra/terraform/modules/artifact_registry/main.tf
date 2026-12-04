@@ -32,7 +32,7 @@ variable "labels" {
   default = {}
 }
 
-# Aggressive retention to stay inside Artifact Registry's 0.5 GiB free quota.
+# Retention bounds release history; storage still depends on image size.
 variable "keep_recent_versions" {
   type        = number
   default     = 5
@@ -56,11 +56,20 @@ resource "google_artifact_registry_repository" "this" {
   }
 
   cleanup_policies {
-    id     = "delete-untagged"
+    id     = "delete-old-releases"
     action = "DELETE"
     condition {
-      tag_state  = "UNTAGGED"
-      older_than = "604800s" # 7 days
+      tag_state  = "ANY"
+      older_than = "2592000s" # 30-day rollback window, including commit-tagged releases.
+    }
+  }
+
+  cleanup_policies {
+    id     = "keep-deployed"
+    action = "KEEP"
+    condition {
+      tag_state    = "TAGGED"
+      tag_prefixes = ["deployed-", "rollback-"]
     }
   }
 }

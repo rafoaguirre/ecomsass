@@ -1,4 +1,4 @@
-FROM node:22-alpine AS base
+FROM node:24-alpine AS base
 RUN corepack enable && corepack prepare pnpm@10.24.0 --activate
 WORKDIR /app
 
@@ -29,10 +29,11 @@ ENV PORT=3000
 
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/packages ./packages
+COPY --from=build --chown=node:node /app/backends/api/node_modules ./backends/api/node_modules
 COPY --from=build --chown=node:node /app/backends/api/dist ./backends/api/dist
 COPY --from=build --chown=node:node /app/backends/api/package.json ./backends/api/
 
 WORKDIR /app/backends/api
 USER node
 EXPOSE 3000
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/src/main.js"]

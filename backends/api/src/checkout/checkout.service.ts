@@ -54,7 +54,8 @@ export class CheckoutService {
           : undefined,
       },
       notes: body.notes,
-      metadata: body.metadata,
+      // Override caller metadata before any intent creation can be attempted.
+      metadata: { ...body.metadata, paymentSetup: 'started' },
     });
 
     if (orderResult.isErr()) {
@@ -63,7 +64,7 @@ export class CheckoutService {
 
     const order = orderResult.value;
 
-    // 2. Create Stripe PaymentIntent — compensate by cancelling order on failure
+    // 2. Create the provider intent outside the placement transaction.
     let paymentResult;
     try {
       paymentResult = await this.paymentGateway.createPaymentIntent({
@@ -72,11 +73,10 @@ export class CheckoutService {
         currency: order.total.currency,
       });
     } catch (paymentError) {
-      // Compensate: cancel the order since payment setup failed
-      const cancelled = order.cancel();
-      await this.orderRepository.save(cancelled);
+      // A timeout can occur after Stripe created an intent. Keep the placed
+      // order and its reservation available for investigation/reconciliation.
       this.logger.error(
-        `Payment creation failed for order ${order.id}, order cancelled`,
+        `Payment setup unresolved for order ${order.id}; reservation retained for review`,
         paymentError
       );
       throw paymentError;
@@ -162,12 +162,6 @@ export class CheckoutService {
         });
 
         if (result.isErr()) {
-          // Optimistic concurrency conflict means another webhook delivery
-          // already confirmed this order — treat as idempotent success.
-          if (result.error.message.includes('concurrency conflict')) {
-            this.logger.log(`Concurrent confirm for order ${event.orderId}, treating as success`);
-            break;
-          }
           // Throw so provider retries the webhook for transient failures
           throw new Error(`Failed to confirm order ${event.orderId}: ${result.error.message}`);
         }
@@ -191,7 +185,8 @@ export class CheckoutService {
           createdAt: new Date(),
           updatedAt: new Date(),
         };
-        await this.paymentRepository.record(confirmedPayment);
+        const recordResult = await this.paymentRepository.record(confirmedPayment);
+        if (recordResult.isErr()) throw recordResult.error;
 
         this.logger.log(`Order ${event.orderId} confirmed via webhook`);
         break;
@@ -219,7 +214,8 @@ export class CheckoutService {
             updatedAt: new Date(),
           };
 
-          await this.paymentRepository.record(failedPayment);
+          const recordResult = await this.paymentRepository.record(failedPayment);
+          if (recordResult.isErr()) throw recordResult.error;
           this.logger.warn(`Payment failed for order ${event.orderId}: ${event.reason}`);
         }
         break;

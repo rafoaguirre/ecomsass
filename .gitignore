@@ -17,6 +17,10 @@ storybook-static/
 
 # Environment variables
 .env
+.env.prod
+.env.production
+portainer.env
+gha-creds-*.json
 .env*.local
 .env.development.local
 .env.test.local
