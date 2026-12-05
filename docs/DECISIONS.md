@@ -295,3 +295,9 @@ The stack includes the backend services. Host the storefront and vendor Next.js 
 **Last Updated**: December 4, 2026
 
 **Status**: Core commerce, worker modes, recovery hardening, and low-idle deployment packaging are implemented. Active milestones prioritize release proof, resumable checkout, operational visibility, and a polished commerce demo before bounded read-only AI work. Live deployment verification and broader product epics remain open.
+
+## Dependency security updates
+
+CI retains the moderate-severity dependency audit gate. The lockfile records patched direct dependencies within their existing major versions, and root package overrides replace vulnerable transitive versions until their parents adopt the fixes. Overrides use version selectors where different supported major versions coexist, including brace-expansion.
+
+The Infisical SDK still declares Zod 3 upstream. Its scoped Zod 4 override is covered by a real SDK authentication and secret-read test against a local fixture server. Glob and minimatch tool dependencies use patched newer majors, UUID 9 callers receive the CommonJS-compatible UUID 11 release, and the esbuild 0.28 override covers the tsup and tsx build paths. Verify API, client and Storybook builds, lint, types, tests, image optimization and container startup when changing these overrides. Revisit each override when upgrading its parent dependency so upstream-supported resolutions can replace it.

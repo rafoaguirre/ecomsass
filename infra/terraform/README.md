@@ -254,7 +254,9 @@ Optional split-role variables if you want a stricter plan/apply split later:
 ## CI
 
 - `.github/workflows/infra-lint.yml` — `terraform fmt -check` and per-layer `terraform validate` (no backend). Runs on every PR touching `infra/terraform/**`.
-- `.github/workflows/infracost.yml` — Infracost diff posted as PR comment. Requires `INFRACOST_API_KEY` repo secret.
+- `.github/workflows/infracost.yml` — Infracost diff posted as a PR comment when the `INFRACOST_API_KEY` repository secret is configured. An unavailable key produces an explicit skipped-estimate notice and job summary. Configured estimation failures still fail the job. The first infrastructure PR uses an empty baseline when the exact base revision has no Terraform directory.
+
+When provider versions or lockfiles change, run `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64` in each affected Terraform root. Commit the generated platform hashes and retain read-only CI initialization. Verify `init` and `validate` from a clean Linux AMD64 checkout before merging.
 
 ## Low-cost guardrails (`gcp/`)
 

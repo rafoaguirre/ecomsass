@@ -48,9 +48,10 @@ jobs:
 
       - name: terraform init -backend=false (lockfile=readonly)
         working-directory: ${{ matrix.layer }}
-        # -lockfile=readonly fails CI if a committed .terraform.lock.hcl drifts
-        # vs the providers terraform would actually pick. Lock files are
-        # committed by policy (see infra/.gitignore).
+        # Keep CI read-only. When changing providers, regenerate each layer's
+        # lock with both developer and runner platforms before committing it:
+        # terraform providers lock -platform=darwin_arm64 -platform=linux_amd64
+        # validate also checks the installed Linux package against these hashes.
         run: terraform init -backend=false -input=false -lockfile=readonly
 
       - name: terraform validate
