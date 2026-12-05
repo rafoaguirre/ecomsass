@@ -31,9 +31,21 @@ export class ConfirmOrder {
 
     const order = findResult.value;
 
-    // Idempotent: if already confirmed or further along, return current state
-    if (order.status !== OrderStatus.Placed) {
-      return ok(order);
+    if (
+      [OrderStatus.Cancelled, OrderStatus.Refunded, OrderStatus.PartiallyRefunded].includes(
+        order.status
+      )
+    ) {
+      return err(
+        new Error('Payment received for a cancelled or refunded order; manual review required')
+      );
+    }
+
+    if (
+      order.payment.providerPaymentId &&
+      order.payment.providerPaymentId !== input.paymentIntentId
+    ) {
+      return err(new Error('Payment intent does not match the order; manual review required'));
     }
 
     // Verify the paid amount matches the order total (prevents underpayment attacks)
@@ -49,6 +61,11 @@ export class ConfirmOrder {
       );
     }
 
+    // A replay is successful only after validating the payment identity/amount.
+    if (order.payment.status === PaymentStatus.Paid) {
+      return ok(order);
+    }
+
     // Update payment info with the confirmed payment intent
     let updated = order.updatePayment({
       status: PaymentStatus.Paid,
@@ -56,8 +73,10 @@ export class ConfirmOrder {
     });
 
     // Transition order status from PLACED → CONFIRMED
-    updated = updated.confirm();
+    if (order.status === OrderStatus.Placed) {
+      updated = updated.confirm();
+    }
 
-    return this.orderRepository.save(updated, OrderStatus.Placed);
+    return this.orderRepository.save(updated, order.status);
   }
 }

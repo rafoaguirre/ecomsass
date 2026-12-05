@@ -54,6 +54,47 @@ describe('ConfirmOrder Use Case', () => {
     confirmOrder = new ConfirmOrder(mockOrderRepository);
   });
 
+  it('rejects late success after cancellation instead of acknowledging it as a replay', async () => {
+    vi.mocked(mockOrderRepository.findById).mockResolvedValue(ok(makeOrder().cancel()));
+    const result = await confirmOrder.execute({
+      orderId: 'order-123',
+      paymentIntentId: 'pi_test',
+      amount: 2000,
+      currency: 'usd',
+    });
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) expect(result.error.message).toContain('manual review required');
+    expect(mockOrderRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('validates payment identity and amount on paid-order replay', async () => {
+    const paid = makeOrder()
+      .updatePayment({ status: PaymentStatus.Paid, providerPaymentId: 'pi_test' })
+      .confirm();
+    vi.mocked(mockOrderRepository.findById).mockResolvedValue(ok(paid));
+    expect(
+      (
+        await confirmOrder.execute({
+          orderId: paid.id,
+          paymentIntentId: 'pi_other',
+          amount: 2000,
+          currency: 'usd',
+        })
+      ).isErr()
+    ).toBe(true);
+    expect(
+      (
+        await confirmOrder.execute({
+          orderId: paid.id,
+          paymentIntentId: 'pi_test',
+          amount: 1,
+          currency: 'usd',
+        })
+      ).isErr()
+    ).toBe(true);
+    expect(mockOrderRepository.save).not.toHaveBeenCalled();
+  });
+
   it('should confirm a placed order with matching amount', async () => {
     const order = makeOrder();
     vi.mocked(mockOrderRepository.findById).mockResolvedValue(ok(order));
