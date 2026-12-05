@@ -45,6 +45,7 @@ before(async () => {
     '20261204000003_notification_claim_compatibility.sql',
     '20261204000004_order_placement_atomic.sql',
     '20261204000005_payment_recovery_upgrade.sql',
+    '20261204000006_payment_cleanup_claims.sql',
   ]) {
     await db.exec(migration(name));
   }
@@ -188,7 +189,7 @@ async function place(payload) {
   const {
     rows: [{ order }],
   } = await asRole('service_role', () =>
-    db.query('select public.place_order_atomic($1::jsonb,$2::jsonb) as "order"', [
+    db.query('select public.place_order_atomic_v2($1::jsonb,$2::jsonb) as "order"', [
       JSON.stringify(payload.order),
       JSON.stringify(payload.items),
     ])
@@ -395,6 +396,11 @@ test('historical failed Stripe summaries remain eligible when a retry later succ
 });
 
 test('installing recovery RPCs over legacy failed and paid summaries repairs both without data rewrites', async () => {
+  const {
+    rows: [{ definition }],
+  } = await db.query(
+    "select pg_get_functiondef('public.cancel_stale_order_safely(uuid,text,text,text)'::regprocedure) as definition"
+  );
   // These RPCs do not exist on the pre-recovery branch. Preserve the business
   // tables and populate states that its Stripe adapter and webhook could leave.
   await db.exec(`
@@ -442,6 +448,7 @@ test('installing recovery RPCs over legacy failed and paid summaries repairs bot
   const {
     rows: [repaired],
   } = await db.query('select status from public.orders where id=$1', [legacyPaid]);
+  await db.exec(definition);
   assert.equal(repaired.status, 'DELIVERED');
   assert.equal((await state()).quantity, 8);
 });
@@ -565,6 +572,9 @@ test('stale cursor crosses retained rows and cancelled pages at JavaScript times
   ) select gen_random_uuid(),id,$1,'Widget',1,2000,'USD',2000,'USD',2000,'USD' from public.orders`,
     [ids.product]
   );
+  await db.exec(
+    "insert into public.orders_without_payment_setup select id from public.orders where payment->>'method'='CASH'"
+  );
   let after;
   const visited = [];
   let cancelled = 0;
@@ -659,9 +669,15 @@ test('only explicitly never-started electronic setup can expire without an inten
   await assert.rejects(cancel('PENDING', null), (error) => error.code === '40001');
   assert.equal((await state()).quantity, 8);
   await db.exec(`update public.orders set metadata='{"paymentSetup":"not_started"}'`);
-  await cancel('PENDING', null);
-  assert.equal((await state()).order.status, 'CANCELLED');
-  assert.equal((await state()).quantity, 10);
+  await assert.rejects(cancel('PENDING', null), (error) => error.code === '40001');
+  const payload = await placementPayload();
+  payload.order.metadata.paymentSetup = 'not_started';
+  const placed = await place(payload);
+  await db.query("select public.cancel_stale_order_safely($1,'PLACED','PENDING',null)", [
+    placed.id,
+  ]);
+  assert.equal((await state()).order.status, 'PLACED');
+  assert.equal((await state()).quantity, 8);
 });
 
 test('a legacy worker cannot release electronic inventory during a rolling upgrade', async () => {
@@ -676,6 +692,8 @@ test('a legacy worker cannot release electronic inventory during a rolling upgra
   await assert.rejects(legacyCancel(), (error) => error.code === '40001');
   assert.equal((await state()).quantity, 8);
   await db.exec(`update public.orders set payment='{"method":"CASH","status":"PENDING"}'`);
+  await assert.rejects(legacyCancel(), (error) => error.code === '40001');
+  await db.query('insert into public.orders_without_payment_setup values ($1)', [ids.order]);
   await legacyCancel();
   assert.equal((await state()).quantity, 10);
   await assert.rejects(legacyCancel(), (error) => error.code === '40001');
@@ -695,6 +713,9 @@ test('anon and authenticated callers cannot claim notifications or invoke recove
         `select public.find_orders_needing_payment_reconciliation(100,null::timestamptz,null::uuid)`,
         `select public.find_stale_orders_for_cleanup(now())`,
         `select public.place_order_atomic('{}','[]')`,
+        `select public.place_order_atomic_v2('{}','[]')`,
+        `select public.claim_stale_payment_cancellation('${ids.order}','PENDING','pi_test')`,
+        `insert into public.orders_without_payment_setup values ('${ids.order}')`,
       ])
         await assert.rejects(db.query(sql), (error) => error.code === '42501');
     });
@@ -755,4 +776,45 @@ test('an explicitly failed notification is immediately reclaimable with a new le
   const retried = await claim();
   assert.equal(retried.status, 'claimed');
   assert.notEqual(retried.leaseToken, first.leaseToken);
+});
+
+test('a committed vendor confirmation wins before a cancellation claim', async () => {
+  await db.exec("update public.orders set status='CONFIRMED'");
+  const { rows } = await db.query(
+    "select public.claim_stale_payment_cancellation($1,'PENDING','pi_test') as acquired",
+    [ids.order]
+  );
+  assert.equal(rows[0].acquired, false);
+});
+
+test('a cancellation claim fences vendor transitions across retries and permits paid reconciliation', async () => {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { rows } = await db.query(
+      "select public.claim_stale_payment_cancellation($1,'PENDING','pi_test') as acquired",
+      [ids.order]
+    );
+    assert.equal(rows[0].acquired, true);
+    await assert.rejects(
+      db.exec("update public.orders set status='CONFIRMED'"),
+      (e) => e.code === '40001'
+    );
+  }
+  await reconcile();
+  assert.equal((await state()).order.payment.status, 'PAID');
+  assert.equal((await db.query('select * from public.stale_payment_cancellations')).rows.length, 0);
+});
+
+test('cash-labeled checkout timeout and replay of legacy metadata cannot authorize stock release', async () => {
+  const payload = await placementPayload();
+  payload.order.id = ids.order;
+  payload.order.metadata.paymentSetup = 'not_started';
+  await place(payload);
+  for (const marker of ['started', 'not_started']) {
+    await db.query(
+      `update public.orders set payment='{"method":"CASH","status":"PENDING"}',metadata=jsonb_build_object('paymentSetup',$1::text)`,
+      [marker]
+    );
+    await assert.rejects(cancel('PENDING', null), (e) => e.code === '40001');
+    assert.equal((await state()).quantity, 8);
+  }
 });

@@ -18,16 +18,16 @@ Usage:
   scripts/ops/build-ecomsaas-images.sh [options]
 
 Options:
-  --branch <name>       Use <name> as the Docker tag after sanitizing it.
+  --branch <name>       Use <name> as the release tag prefix after sanitizing it.
                         This does not checkout or pull the branch.
-  --tag <tag>           Use an explicit Docker tag. Overrides --branch.
+  --tag <tag>           Use an explicit release tag prefix. Overrides --branch.
   --registry <host>     Registry host:port. Default: localhost:5000.
   --platform <platform> Build target platform. Default: linux/amd64.
                         Override with DOCKER_PLATFORM or this option.
   --service <name>      Build only one service. Can be repeated.
                         Valid: api, worker
   --no-push             Build locally but do not push to the registry.
-  --also-latest         Also tag and push each image as :latest.
+  --also-latest         Add a local :latest alias with --no-push.
   -h, --help            Show this help.
 
 Examples:
@@ -136,6 +136,13 @@ for service in "${SERVICES[@]}"; do
   fi
 done
 
+# A partial push must never change either image of an existing release.
+TAG="${TAG:0:90}-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+if [[ "$ALSO_LATEST" == 1 && "$PUSH" == 1 ]]; then
+  echo "--also-latest requires --no-push; deploy the unique pair tag" >&2
+  exit 2
+fi
+
 echo "Registry: $REGISTRY"
 echo "Image tag: $TAG"
 echo "Platform: $PLATFORM"
@@ -150,6 +157,10 @@ for service in "${SERVICES[@]}"; do
   echo "==> Building $image"
   docker build --platform "$PLATFORM" -f "$dockerfile" -t "$image" .
   bash scripts/ops/smoke-image.sh "$service" "$image"
+done
+
+for service in "${SERVICES[@]}"; do
+  image="$REGISTRY/ecomsaas/$service:$TAG"
 
   if [ "$ALSO_LATEST" -eq 1 ]; then
     docker tag "$image" "$REGISTRY/ecomsaas/$service:latest"
@@ -158,15 +169,11 @@ for service in "${SERVICES[@]}"; do
   if [ "$PUSH" -eq 1 ]; then
     echo "==> Pushing $image"
     docker push "$image"
-
-    if [ "$ALSO_LATEST" -eq 1 ]; then
-      echo "==> Pushing $REGISTRY/ecomsaas/$service:latest"
-      docker push "$REGISTRY/ecomsaas/$service:latest"
-    fi
   fi
 done
 
 echo
+[[ "$PUSH" == 1 && " ${SERVICES[*]} " == *" api "* && " ${SERVICES[*]} " == *" worker "* ]] || exit 0
 echo "Done. Set this in Portainer:"
 echo "REGISTRY=$REGISTRY"
 echo "ECOMSAAS_IMAGE_TAG=$TAG"

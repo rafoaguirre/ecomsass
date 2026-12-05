@@ -150,6 +150,12 @@ variable "cloudflare_aop_root_ca_pem" {
   description = "PEM-encoded Cloudflare Authenticated Origin Pull CA certificate. Used to provision Certificate Manager TrustConfig + ServerTlsPolicy when enable_mtls=true and server_tls_policy_id is not supplied."
 }
 
+variable "prepare_binary_authorization" {
+  type        = bool
+  default     = false
+  description = "Provision the attestor and admission policy before enabling enforcement on Cloud Run."
+}
+
 variable "enable_binary_authorization" {
   type        = bool
   default     = false
@@ -166,13 +172,13 @@ variable "binary_authorization_signer_public_key_pem" {
   type        = string
   default     = null
   sensitive   = true
-  description = "PKIX PEM public key used by the Binary Authorization attestor. Required when enable_binary_authorization=true."
+  description = "PKIX PEM public key used by the Binary Authorization attestor. Required when preparing or enforcing Binary Authorization."
 }
 
 variable "binary_authorization_signer_key_id" {
   type        = string
   default     = null
-  description = "Identifier recorded for the Binary Authorization public key (typically the KMS key version resource name). Required when enable_binary_authorization=true."
+  description = "Identifier recorded for the Binary Authorization public key (typically the KMS key version resource name). Required when preparing or enforcing Binary Authorization."
 }
 
 variable "binary_authorization_signer_signature_algorithm" {

@@ -29,6 +29,16 @@ export class SupabaseStaleOrderCleanupStore implements StaleOrderCleanupStore {
     return rows.map((row) => toOrderModel(row));
   }
 
+  async claimPaymentCancellation(order: OrderModel): Promise<boolean> {
+    const { data, error } = await this.supabase.rpc('claim_stale_payment_cancellation', {
+      p_order_id: order.id,
+      p_payment_status: order.payment.status,
+      p_provider_payment_id: order.payment.providerPaymentId,
+    });
+    if (error) throw new Error(`Failed to claim stale payment: ${error.message}`);
+    return data === true;
+  }
+
   async cancelOrder(
     order: OrderModel,
     expectedOrder: OrderModel

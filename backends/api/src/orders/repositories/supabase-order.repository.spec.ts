@@ -46,7 +46,7 @@ describe('SupabaseOrderRepository transactional placement', () => {
       expect(result.value.payment.status).toBe(PaymentStatus.Pending);
     }
     expect(client.rpc).toHaveBeenCalledExactlyOnceWith(
-      'place_order_atomic',
+      'place_order_atomic_v2',
       expect.objectContaining({
         p_order: expect.objectContaining({ id: 'order-1', store_id: 'store-1' }),
         p_items: [expect.objectContaining({ product_id: 'product-1', quantity: 2 })],

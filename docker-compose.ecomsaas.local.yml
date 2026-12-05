@@ -5,7 +5,7 @@
 
 services:
   api:
-    image: '${REGISTRY:-localhost:5000}/ecomsaas/api:${ECOMSAAS_IMAGE_TAG:-latest}'
+    image: '${REGISTRY:-localhost:5000}/ecomsaas/api:${ECOMSAAS_IMAGE_TAG:?Set the published API and worker pair tag}'
     restart: always
     ports:
       - '3000:3000'
@@ -43,7 +43,7 @@ services:
       STORAGE_PUBLIC_BASE_URL: '${STORAGE_PUBLIC_BASE_URL:-}'
 
   worker:
-    image: '${REGISTRY:-localhost:5000}/ecomsaas/worker:${ECOMSAAS_IMAGE_TAG:-latest}'
+    image: '${REGISTRY:-localhost:5000}/ecomsaas/worker:${ECOMSAAS_IMAGE_TAG:?Set the published API and worker pair tag}'
     restart: always
     depends_on:
       redis:

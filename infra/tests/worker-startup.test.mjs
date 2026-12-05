@@ -51,15 +51,28 @@ test(
       writeFileSync(path.join(bin, 'toolbox'), '#!/bin/sh\nprintf "fixture-secret\\n"\n', {
         mode: 0o755,
       });
-      writeFileSync(path.join(bin, 'docker-credential-gcr'), '#!/bin/sh\nexit 0\n', {
-        mode: 0o755,
-      });
-      const safeScript = script.replaceAll('/etc/', etc + '/').replaceAll('/usr/bin/', bin + '/');
+      writeFileSync(
+        path.join(bin, 'docker-credential-gcr'),
+        '#!/bin/sh\nset -eu\ntest "$HOME" = "$FIXTURE_HOME"\nmkdir -p "$HOME/.docker"\necho configured > "$HOME/.docker/config.json"\n',
+        {
+          mode: 0o755,
+        }
+      );
+      const home = path.join(fixture, 'home');
+      const safeScript = script
+        .replaceAll('/home/ecomsaas-worker', home)
+        .replaceAll('/etc/', etc + '/')
+        .replaceAll('/usr/bin/', bin + '/');
       const boot = path.join(fixture, 'boot.sh');
       writeFileSync(boot, safeScript, { mode: 0o755 });
       const run = spawnSync('bash', [boot], {
         encoding: 'utf8',
-        env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, CALLS: calls },
+        env: {
+          ...process.env,
+          PATH: bin + path.delimiter + process.env.PATH,
+          CALLS: calls,
+          FIXTURE_HOME: home,
+        },
       });
       assert.equal(run.status, 0, run.stderr);
       assert.equal(
@@ -67,6 +80,11 @@ test(
         'daemon-reload\nenable ecomsaas-worker.service\nstart ecomsaas-worker.service\n'
       );
       const unit = readFileSync(path.join(etc, 'systemd/system/ecomsaas-worker.service'), 'utf8');
+      assert.ok(unit.includes('Environment=HOME=' + home));
+      assert.equal(
+        readFileSync(path.join(home, '.docker/config.json'), 'utf8').trim(),
+        'configured'
+      );
       assert.match(unit, /^\[Unit\]\n/);
       assert.match(unit, /ExecStartPre=.*docker pull example.invalid\/worker:immutable/);
       assert.doesNotMatch(unit, /systemctl|^UNIT$/m);

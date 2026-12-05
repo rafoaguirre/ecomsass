@@ -76,7 +76,7 @@ locals {
 # Enforce that mTLS and Binary Authorization are fully specified when enabled.
 locals {
   _mtls_input_check        = var.enable_mtls && var.server_tls_policy_id == null && var.cloudflare_aop_root_ca_pem == null ? tobool("enable_mtls=true requires server_tls_policy_id or cloudflare_aop_root_ca_pem") : true
-  _binary_auth_input_check = var.enable_binary_authorization && (var.binary_authorization_signer_public_key_pem == null || var.binary_authorization_signer_key_id == null) ? tobool("enable_binary_authorization=true requires binary_authorization_signer_public_key_pem and binary_authorization_signer_key_id") : true
+  _binary_auth_input_check = (var.prepare_binary_authorization || var.enable_binary_authorization) && (var.binary_authorization_signer_public_key_pem == null || var.binary_authorization_signer_key_id == null) ? tobool("enable_binary_authorization=true requires binary_authorization_signer_public_key_pem and binary_authorization_signer_key_id") : true
 }
 
 # Worker (long-lived BullMQ consumer) -----------------------------------------
@@ -251,6 +251,7 @@ module "api" {
   })
 
   depends_on = [
+    module.binary_authorization,
     google_secret_manager_secret_version.redis_auth,
     google_secret_manager_secret_version.redis_ca,
     google_secret_manager_secret_iam_member.redis_auth_api,
@@ -323,7 +324,7 @@ module "org_policies" {
 }
 
 module "binary_authorization" {
-  count  = var.enable_binary_authorization ? 1 : 0
+  count  = var.prepare_binary_authorization || var.enable_binary_authorization ? 1 : 0
   source = "../../modules/binary_authorization"
 
   project_id                 = var.project_id

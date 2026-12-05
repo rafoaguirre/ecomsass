@@ -152,6 +152,12 @@ test('demo CI owns image drift while scale Terraform retains image rollout contr
 });
 
 test('scale Binary Authorization opt-in enables the Cloud Run admission policy', () => {
+  const main = source('gcp-scale/deployments/main.tf');
+  assert.match(main, /module "api"[^]*?depends_on = \[\s*module.binary_authorization,/);
+  assert.match(
+    main,
+    /count\s*= var.prepare_binary_authorization \|\| var.enable_binary_authorization/
+  );
   assert.match(
     source('gcp-scale/deployments/main.tf'),
     /binary_authorization_enabled\s*=\s*var\.enable_binary_authorization/

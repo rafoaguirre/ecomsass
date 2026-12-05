@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { PlaceOrder, ConfirmOrder } from '@ecomsaas/application/use-cases';
 import type {
   OrderRepository,
@@ -41,6 +41,9 @@ export class CheckoutService {
     storeId: string,
     user: AuthUser
   ): Promise<CheckoutSessionResponse> {
+    if (body.payment.method !== PaymentMethod.Stripe) {
+      throw new BadRequestException('Stripe checkout requires the STRIPE payment method');
+    }
     // 1. Place the order via the use case
     const orderResult = await this.placeOrder.execute({
       storeId,

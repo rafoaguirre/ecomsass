@@ -331,7 +331,7 @@ backends/api/src/
 
 **Architecture Pattern:**
 
-- Scale/Portainer API producers enqueue `ecomsaas-automation` jobs and `ecomsaas` email jobs via the `BullMQQueue` adapter
+- Scale Scheduler calls the API automation producer. Portainer worker cron enqueues automation locally. Both workers can consume injected `ecomsaas` email jobs. Production order-event publishing is pending.
 - Standalone `backends/worker/` process consumes jobs via BullMQ Worker
 - Worker can run as `consumer`, `scheduler`, or `all` via `WORKER_MODE`
 - Scheduler mode uses croner for periodic jobs (payment reconciliation hourly, low-stock alerts daily, stale order cleanup daily)
@@ -468,10 +468,8 @@ reconciliation/manual review rather than speculative inventory release.
 
 Order creation commits stock reservation, reference allocation, and the order
 aggregate in one database transaction. Failed reference allocation or item saves
-roll back reservation. Checkout preserves an order after an uncertain provider
-setup error so its stock and payment outcome can be investigated. Server-owned
-setup metadata allows direct electronic orders that never contacted a provider
-to expire safely.
+roll back reservation. The Stripe checkout endpoint validates the payment method before reserving inventory. Direct orders can use other payment methods. Checkout preserves an order after an uncertain provider
+setup error so its stock and payment outcome can be investigated. The versioned placement RPC records direct orders eligible for expiry in a service-only table. Existing orders without provider IDs retain stock. Before contacting Stripe to cancel, cleanup claims the order under a row lock. Vendor confirmation that wins first prevents the claim. A successful claim fences unpaid fulfillment until cleanup or authoritative payment reconciliation completes.
 
 Stale cleanup advances a stable creation-time and order-ID cursor through
 bounded pages, including pages whose orders all remain reserved. The forward
@@ -608,6 +606,7 @@ A staging-to-production promotion pipeline with manual approval is a future capa
    ```
 
    - Generates tags like `localhost:5000/ecomsaas/api:<tag>` and `localhost:5000/ecomsaas/worker:<tag>`
+   - Both images pass startup checks before either push. Each invocation appends a unique release ID to the tag prefix. Deploy only the pair tag printed after both pushes succeed.
    - Pushes images to local Docker registry (`REGISTRY` env var, default `localhost:5000`)
 
 2. **Configure Portainer** to pull from the same registry:

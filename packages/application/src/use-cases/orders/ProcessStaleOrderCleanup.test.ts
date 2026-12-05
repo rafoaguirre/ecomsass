@@ -59,6 +59,7 @@ describe('ProcessStaleOrderCleanup', () => {
   beforeEach(() => {
     orderStore = {
       findStaleOrders: vi.fn(),
+      claimPaymentCancellation: vi.fn().mockResolvedValue(true),
       cancelOrder: vi.fn(),
     };
 
@@ -323,6 +324,29 @@ describe('ProcessStaleOrderCleanup', () => {
     ).toMatchObject({ ordersCancelled: 1, ordersSkipped: 1 });
     expect(orderStore.cancelOrder).toHaveBeenCalledTimes(1);
     expect(gateway.lookupPaymentStatus).not.toHaveBeenCalled();
+  });
+
+  it('leaves the provider untouched when confirmation wins the cleanup claim', async () => {
+    const order = createOrder().updatePayment({
+      method: PaymentMethod.Stripe,
+      provider: 'stripe',
+      providerPaymentId: 'pi_race',
+    });
+    vi.mocked(orderStore.findStaleOrders).mockResolvedValue([
+      order,
+      createOrder({ metadata: { paymentSetup: 'started' } }),
+    ]);
+    vi.mocked(gateway.lookupPaymentStatus).mockResolvedValue({
+      providerPaymentId: 'pi_race',
+      state: 'pending',
+      rawStatus: 'requires_payment_method',
+    });
+    vi.mocked(orderStore.claimPaymentCancellation).mockResolvedValue(false);
+    expect(
+      await useCase.execute({ triggeredAt: '2026-12-04T10:00:00Z', maxAgeHours: 24 })
+    ).toMatchObject({ ordersSkipped: 2 });
+    expect(gateway.cancelPayment).not.toHaveBeenCalled();
+    expect(orderStore.cancelOrder).not.toHaveBeenCalled();
   });
 
   it('processes independent orders before retrying an unavailable provider intent', async () => {

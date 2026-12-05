@@ -19,8 +19,10 @@ import json, sys
 traffic = [target for target in json.load(sys.stdin)["status"]["traffic"] if target.get("percent", 0) > 0]
 if len(traffic) != 1 or traffic[0]["percent"] != 100:
     sys.exit("Expected one serving revision at 100 percent before automated rollout")
+if sys.argv[1] == "latest" and not traffic[0].get("latestRevision"):
+    sys.exit("Expected traffic to follow the latest ready revision")
 print(traffic[0]["revisionName"])
-'
+' "${1:-any}"
 }
 
 revision_digest() {
@@ -43,7 +45,9 @@ fi
 revision="$(serving_revision)"
 previous="$(revision_digest "$revision")"
 test -n "$previous"
-gcloud artifacts docker tags add "$previous" "${image_base}:rollback-${environment}" --quiet
+if [[ "$previous" != "$resolved_image" ]]; then
+  gcloud artifacts docker tags add "$previous" "${image_base}:deployed-${environment}-outgoing" --quiet
+fi
 
 restore_previous_traffic() {
   echo "Restoring traffic to $revision after a failed rollout" >&2
@@ -66,7 +70,7 @@ restore_previous_traffic() {
 
 fail_rollout() {
   echo "$1" >&2
-  restore_previous_traffic || echo "Rollout recovery incomplete; the previous digest remains protected by the rollback pin" >&2
+  restore_previous_traffic || echo "Rollout recovery incomplete; the previous digest remains protected by the outgoing pin" >&2
   exit 1
 }
 
@@ -79,13 +83,13 @@ if [[ "$new_digest" != "$resolved_image" ]]; then
   exit 1
 fi
 
-# Cloud Run preserves pinned traffic after a manual rollback. Route to this
-# exact revision explicitly instead of relying on the previous traffic policy.
+# Follow latest again so a subsequent configuration-only revision can serve.
+# Check both the routing policy and the identity of the revision receiving traffic.
 if ! gcloud run services update-traffic "$service" --project "$project" --region "$region" \
-  --to-revisions "${new_revision}=100" --quiet; then
+  --to-latest --quiet; then
   fail_rollout "Unable to route traffic to the new revision"
 fi
-if ! actual_revision="$(serving_revision)" || ! actual_digest="$(revision_digest "$actual_revision")"; then
+if ! actual_revision="$(serving_revision latest)" || ! actual_digest="$(revision_digest "$actual_revision")"; then
   fail_rollout "Unable to inspect the serving image after rollout"
 fi
 if [[ "$actual_revision" != "$new_revision" || "$actual_digest" != "$resolved_image" ]]; then
@@ -93,4 +97,15 @@ if [[ "$actual_revision" != "$new_revision" || "$actual_digest" != "$resolved_im
 fi
 if ! gcloud artifacts docker tags add "$resolved_image" "${image_base}:deployed-${environment}" --quiet; then
   fail_rollout "Unable to protect the new serving image with its deployment pin"
+fi
+# Rotate the rollback tag only after the deployment pin is committed.
+if [[ "$previous" != "$resolved_image" ]]; then
+  if ! gcloud artifacts docker tags add "$previous" "${image_base}:rollback-${environment}" --quiet; then
+    # A lost response can follow a committed tag mutation.
+    rollback="$(gcloud artifacts docker images describe "${image_base}:rollback-${environment}" --format='value(image_summary.fully_qualified_digest)')" || {
+      echo "Rollback tag status unknown; inspect traffic and protected pins before retrying" >&2
+      exit 1
+    }
+    [[ "$rollback" == "$previous" ]] || fail_rollout "Unable to rotate the rollback pin"
+  fi
 fi

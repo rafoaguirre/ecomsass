@@ -9,8 +9,8 @@ terraform {
 }
 
 # Binary Authorization policy: only signed images from the project's CI
-# attestor may deploy to Cloud Run. The CI workflow signs each pushed image
-# with the `built-by-ci` attestor before invoking `gcloud run deploy`.
+# attestor may deploy to an enforcing Cloud Run service. Operators must
+# publish attestations for release and rollback digests before enforcement.
 #
 # The signer's public key (PKIX-PEM) is supplied as input so this module is
 # self-contained and does not require KMS read permissions at plan time.

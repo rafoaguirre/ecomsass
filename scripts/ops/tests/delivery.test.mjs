@@ -18,6 +18,7 @@ function withDockerStub(run) {
 import fs from 'node:fs';
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.DOCKER_TEST_LOG, JSON.stringify(args) + '\\n');
+if (process.env.DOCKER_FAIL_WORKER_PUSH && args[0] === 'push' && args[1].includes('/worker:')) process.exit(1);
 if (process.env.DOCKER_FAIL_SMOKE === '1' && args[0] === 'run') process.exit(1);
 `,
     { mode: 0o755 }
@@ -53,15 +54,7 @@ test('local build runs the image smoke check before publishing and prints compos
     withDockerStub((env, calls) => {
       const result = spawnSync(
         'bash',
-        [
-          script,
-          '--branch',
-          '.Feature/My Cart',
-          '--service',
-          'api',
-          '--registry',
-          'registry.example:5000',
-        ],
+        [script, '--branch', '.Feature/My Cart', '--registry', 'registry.example:5000'],
         {
           cwd: root,
           env,
@@ -73,7 +66,8 @@ test('local build runs the image smoke check before publishing and prints compos
       assert.equal(commands[0], 'build');
       assert.ok(commands.includes('run'));
       assert.ok(commands.indexOf('run') < commands.indexOf('push'));
-      assert.ok(calls()[0].includes('registry.example:5000/ecomsaas/api:feature-my-cart'));
+      assert.match(calls()[0].join(' '), /api:feature-my-cart-[0-9a-f]{32}/);
+      assert.ok(commands.lastIndexOf('run') < commands.indexOf('push'));
       assert.match(result.stdout, /REGISTRY=registry.example:5000/);
       assert.match(result.stdout, /ECOMSAAS_IMAGE_TAG=feature-my-cart/);
     });
@@ -137,6 +131,7 @@ test('Portainer resolves a clean upload using only stack variables', (context) =
         cwd: directory,
         env: {
           PATH: process.env.PATH,
+          ECOMSAAS_IMAGE_TAG: 'release-fixture',
           REDIS_PASSWORD: 'fixture',
           SUPABASE_URL: 'https://fixture.example',
           SUPABASE_ANON_KEY: 'fixture',
@@ -171,8 +166,11 @@ function withRolloutFixture(failure, verify, splitTraffic = false) {
         ]
       : [{ revisionName: 'old-revision', percent: 100, latestRevision: false }],
     revisions: { 'old-revision': oldDigest, 'unserved-revision': wrongDigest },
-    tags: { [imageBase + ':deployed-demo']: oldDigest },
-    desiredDigest: newDigest,
+    tags: {
+      [imageBase + ':deployed-demo']: oldDigest,
+      [imageBase + ':rollback-demo']: wrongDigest,
+    },
+    desiredDigest: failure === 'same-digest' ? oldDigest : newDigest,
     wrongDigest,
     calls: [],
   };
@@ -208,7 +206,7 @@ test('deployment after a pinned rollback explicitly serves and pins the verified
   withRolloutFixture('', (result, state) => {
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(state.traffic, [
-      { revisionName: 'new-revision', percent: 100, latestRevision: false },
+      { revisionName: 'new-revision', percent: 100, latestRevision: true },
     ]);
     assert.equal(state.tags[imageBase + ':rollback-demo'], oldDigest);
     assert.equal(state.tags[imageBase + ':deployed-demo'], newDigest);
@@ -219,7 +217,7 @@ test('deployment after a pinned rollback explicitly serves and pins the verified
     const deploy = state.calls.indexOf(deployment);
     const route = state.calls.findIndex((args) => args[2] === 'update-traffic');
     const pin = state.calls.findIndex((args) => args[5] === imageBase + ':deployed-demo');
-    assert.ok(rollback < deploy && deploy < route && route < pin);
+    assert.ok(deploy < route && route < pin && pin < rollback);
     assert.ok(
       state.calls
         .slice(route + 1, pin)
@@ -233,18 +231,26 @@ test('deployment after a pinned rollback explicitly serves and pins the verified
   });
 });
 
-for (const failure of ['rollback-pin', 'deploy', 'wrong-digest']) {
+for (const failure of ['deploy', 'wrong-digest']) {
   test('a ' + failure + ' failure leaves the old serving image and deployment pin intact', () => {
     withRolloutFixture(failure, (result, state) => {
       assert.notEqual(result.status, 0);
       assert.equal(state.traffic[0].revisionName, 'old-revision');
       assert.equal(state.tags[imageBase + ':deployed-demo'], oldDigest);
+      assert.equal(state.tags[imageBase + ':rollback-demo'], wrongDigest);
       assert.ok(!state.calls.some((args) => args[2] === 'update-traffic'));
     });
   });
 }
 
-for (const failure of ['traffic', 'traffic-response', 'unserved', 'deployed-pin']) {
+for (const failure of [
+  'rollback-pin',
+  'fixed-target',
+  'traffic',
+  'traffic-response',
+  'unserved',
+  'deployed-pin',
+]) {
   test(
     'a ' + failure + ' failure restores and verifies the previous traffic and deployment pin',
     () => {
@@ -253,7 +259,7 @@ for (const failure of ['traffic', 'traffic-response', 'unserved', 'deployed-pin'
         assert.deepEqual(state.traffic, [
           { revisionName: 'old-revision', percent: 100, latestRevision: false },
         ]);
-        assert.equal(state.tags[imageBase + ':rollback-demo'], oldDigest);
+        assert.equal(state.tags[imageBase + ':rollback-demo'], wrongDigest);
         assert.equal(state.tags[imageBase + ':deployed-demo'], oldDigest);
         assert.match(result.stderr, /Restoring traffic to old-revision/);
         const restore = state.calls.findIndex(
@@ -335,4 +341,60 @@ test('deployment requires successful same-SHA CI and checks out that revision be
       workflow.indexOf('Publish verified image')
   );
   assert.match(workflow, /main.commit.sha !== sha/);
+});
+
+test('redeploying the serving digest preserves the distinct rollback image and follows latest configuration', () => {
+  withRolloutFixture('same-digest', (result, state) => {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(state.tags[imageBase + ':rollback-demo'], wrongDigest);
+    assert.equal(state.traffic[0].latestRevision, true);
+  });
+});
+test('a partial pair push cannot overwrite an earlier release or advertise the incomplete pair', () => {
+  withDockerStub((env, calls) => {
+    const build = (extra) =>
+      spawnSync('bash', ['scripts/ops/build-ecomsaas-images.sh', '--tag', 'release'], {
+        cwd: root,
+        env: { ...env, ...extra },
+        encoding: 'utf8',
+      });
+    const good = build({});
+    assert.equal(good.status, 0, good.stderr);
+    const tag = good.stdout.match(/ECOMSAAS_IMAGE_TAG=(.+)/)[1];
+    const bad = build({ DOCKER_FAIL_WORKER_PUSH: '1' });
+    assert.notEqual(bad.status, 0);
+    assert.doesNotMatch(bad.stdout, /ECOMSAAS_IMAGE_TAG=/);
+    assert.ok(
+      calls()
+        .filter(([cmd]) => cmd === 'push')
+        .slice(-2)
+        .every(([, image]) => !image.endsWith(':' + tag))
+    );
+  });
+});
+
+test('a lost rollback-tag response commits when readback confirms the outgoing digest', () => {
+  withRolloutFixture('rollback-response', (result, state) => {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(state.tags[imageBase + ':rollback-demo'], oldDigest);
+    assert.equal(state.tags[imageBase + ':deployed-demo'], newDigest);
+    assert.equal(state.traffic[0].revisionName, 'new-revision');
+  });
+});
+
+test('publishing a mutable latest alias is rejected before either image changes', () => {
+  const result = spawnSync(
+    'bash',
+    [
+      'scripts/ops/build-ecomsaas-images.sh',
+      '--tag',
+      'release',
+      '--also-latest',
+      '--service',
+      'api',
+    ],
+    { cwd: root, encoding: 'utf8' }
+  );
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /requires --no-push/);
 });

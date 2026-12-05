@@ -161,6 +161,7 @@ test('recorded earlier payment and JSON-notification migrations upgrade through 
     assert.equal(await applyPending(db, forward), false);
     assert.ok((await candidates()).includes(ids.failed));
 
+    assert.equal(await applyPending(db, '20261204000006_payment_cleanup_claims.sql'), true);
     await db.exec('set role service_role');
     const paid = {
       id: randomUUID(),
@@ -183,9 +184,6 @@ test('recorded earlier payment and JSON-notification migrations upgrade through 
       "select public.cancel_stale_order_safely($1,'PLACED','PROCESSING','pi_processing')",
       [ids.processing]
     );
-    await db.query("select public.cancel_stale_order_safely($1,'PLACED','PENDING',null)", [
-      ids.direct,
-    ]);
     await assert.rejects(
       db.query("select public.cancel_stale_order_safely($1,'PLACED','PENDING',null)", [ids.direct]),
       (error) => error.code === '40001'
@@ -196,8 +194,10 @@ test('recorded earlier payment and JSON-notification migrations upgrade through 
     ).rows[0];
     assert.deepEqual(notification, { legacy: false, modern: 'already_sent' });
     assert.deepEqual(
-      (await db.query('select public.find_stale_orders_for_cleanup(now()) as page')).rows[0].page,
-      []
+      (
+        await db.query('select public.find_stale_orders_for_cleanup(now()) as page')
+      ).rows[0].page.map((order) => order.id),
+      [ids.direct]
     );
     const preserved = (
       await db.query('select status,payment,fulfillment,notes from public.orders where id=$1', [
@@ -211,7 +211,7 @@ test('recorded earlier payment and JSON-notification migrations upgrade through 
     assert.equal(
       (await db.query('select inventory from public.products where id=$1', [ids.product])).rows[0]
         .inventory.quantity,
-      12
+      10
     );
     assert.equal(
       (await db.query('select count(*) from public.payments where order_id=$1', [ids.failed]))

@@ -15,7 +15,7 @@ const failOnce = (name) => {
 };
 
 if (args.slice(0, 4).join(' ') === 'artifacts docker images describe') {
-  console.log(state.desiredDigest);
+  console.log(state.tags[args[4]] ?? state.desiredDigest);
 } else if (args.slice(0, 3).join(' ') === 'run services describe') {
   console.log(
     JSON.stringify({
@@ -38,6 +38,7 @@ if (args.slice(0, 4).join(' ') === 'artifacts docker images describe') {
   state.tags[target] = source;
   // Model a successful mutation whose response is lost, not just a failure
   // before the API has changed the tag.
+  if (target.endsWith(':rollback-demo')) failOnce('rollback-response');
   if (target.endsWith(':deployed-demo')) failOnce('deployed-pin');
 } else if (args.slice(0, 2).join(' ') === 'run deploy') {
   failOnce('deploy');
@@ -47,11 +48,13 @@ if (args.slice(0, 4).join(' ') === 'artifacts docker images describe') {
   console.log(state.latest);
 } else if (args.slice(0, 3).join(' ') === 'run services update-traffic') {
   const target = args[args.indexOf('--to-revisions') + 1];
-  const name = target.split('=')[0];
+  const latestRevision = args.includes('--to-latest');
+  const name = latestRevision ? state.latest : target.split('=')[0];
   if (name === 'new-revision') failOnce('traffic');
-  state.traffic = [{ revisionName: name, percent: 100, latestRevision: false }];
+  state.traffic = [{ revisionName: name, percent: 100, latestRevision }];
   if (name === 'new-revision') {
     failOnce('traffic-response');
+    if (failure === 'fixed-target') state.traffic[0].latestRevision = false;
     if (failure === 'unserved') {
       state.traffic = [{ revisionName: 'old-revision', percent: 100 }];
     }

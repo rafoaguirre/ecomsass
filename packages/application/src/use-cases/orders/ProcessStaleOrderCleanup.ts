@@ -81,6 +81,10 @@ export class ProcessStaleOrderCleanup {
             if (payment.state !== 'cancelled') {
               // A cancellation race/error must leave stock reserved. Retrying a job
               // after a confirmed provider cancellation is safe even if DB save failed.
+              if (!(await this.orderStore.claimPaymentCancellation(order))) {
+                ordersSkipped += 1;
+                continue;
+              }
               const cancelled = await this.paymentGateway.cancelPayment(providerPaymentId);
               if (
                 cancelled.providerPaymentId !== providerPaymentId ||
@@ -91,6 +95,7 @@ export class ProcessStaleOrderCleanup {
               }
             }
           } else if (
+            order.metadata.paymentSetup === 'started' ||
             order.payment.status === PaymentStatus.Processing ||
             (order.metadata.paymentSetup !== 'not_started' &&
               (order.payment.method !== PaymentMethod.Cash || order.payment.provider))

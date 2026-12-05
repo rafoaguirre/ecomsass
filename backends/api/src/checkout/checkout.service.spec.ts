@@ -183,6 +183,18 @@ describe('CheckoutService', () => {
     expect(webhookEventLog.record).not.toHaveBeenCalled();
   });
 
+  it('rejects cash before reserving stock or contacting Stripe', async () => {
+    await expect(
+      service.createCheckoutSession(
+        { payment: { method: PaymentMethod.Cash } } as CreateOrderRequest,
+        'store-1',
+        { id: 'user-1' } as AuthUser
+      )
+    ).rejects.toThrow('STRIPE payment method');
+    expect(placeOrder.execute).not.toHaveBeenCalled();
+    expect(paymentGateway.createPaymentIntent).not.toHaveBeenCalled();
+  });
+
   it('marks provider setup before placement and overrides untrusted never-started metadata', async () => {
     vi.mocked(placeOrder.execute).mockResolvedValue(err(new Error('stop before provider call')));
     const request = {

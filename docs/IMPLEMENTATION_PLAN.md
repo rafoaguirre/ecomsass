@@ -44,7 +44,8 @@ external-service limits are defined in the [deployment guide](../infra/terraform
 - [x] Reconcile the project overview, architecture, decisions, and implementation inventory with current code and replace the stale calendar with M1–M4.
 - [ ] Pass GitHub PR checks for the release candidate and record the exact schema version, immutable API/worker images where applicable, and queue/runtime configuration.
 - [ ] Rehearse backup/restore and a supported rollback in a disposable environment. Retain the additive recovery schema; earlier unversioned JSON notification clients require patched v2 images.
-- [ ] Apply and smoke one chosen low-cost environment, including authenticated scheduled execution, payment/webhook processing in test mode, notification delivery, and external-service configuration.
+- [ ] Apply and smoke one chosen low-cost environment, including profile-specific scheduled execution, payment/webhook processing in test mode, notification delivery, and external-service configuration.
+- [ ] Wire production order placement and status transitions to email publication, test retry and deduplication, and verify delivery from a real order event. Current image smokes inject jobs directly.
 - [ ] Run one browser journey from customer checkout through vendor fulfillment and order tracking, and record the known limitations.
 - [ ] Verify the selected environment's identity, secrets, health, and DNS/TLS configuration where used; record cost assumptions and external frontend hosting.
 - [ ] Publish a reproducible demo script and release evidence alongside the runbook.
@@ -774,7 +775,7 @@ not persist the checkout sessions or per-store payment progress, which is M2 wor
 - [x] Order state machine (domain VALID_TRANSITIONS + DB trigger enforcement)
 - [x] Atomic order save RPC with sequence-based reference IDs
 - [x] Security hardening: RLS, vendor update trigger, RPC lockdown
-- [x] Email notification integration (Phase 7.3); live delivery proof remains M1
+- [ ] Connect order transitions to the Phase 7.3 email handlers and prove delivery in M1.
 
 ### 6.4 Order Management UI ✅
 
@@ -897,14 +898,14 @@ not persist the checkout sessions or per-store payment progress, which is M2 wor
 
 **Goal:** Add email sending capability. Define port, implement adapter, create templates, wire to order events.
 
-**Status:** Complete ✅
+**Status:** Consumers and adapters implemented. Production event publication and delivery proof remain open.
 
 **Deliverables:**
 
 - [x] `EmailSender` interface in `packages/application/src/ports/`
 - [x] Production adapter (Resend) + dev adapter (ConsoleEmailSender)
 - [x] HTML email templates: order confirmation, status update, base layout
-- [x] Enqueue email jobs from API use cases (order placed, status changed)
+- [ ] Enqueue email jobs from API use cases (order placed, status changed)
 - [x] Shared API/worker email handlers with versioned notification lease claims and token-fenced completion
 - [x] Durable cross-instance idempotency store for order emails and operational notifications
 
@@ -961,7 +962,7 @@ Worker (`scheduler` or `all`) → Redis/BullMQ → Worker (`consumer` or `all`)
 
 ## Roadmap rebaseline and delivery evidence (December 2026)
 
-Deployment recovery update, December 2026. Actual API container entrypoints, local env precedence, Portainer variable mapping, supported Scheduler retries, rendered worker startup, and environment-scoped secret loading have regression coverage. Scale and Portainer now route scheduled automation and transactional email to a persistent worker on distinct queues. Database migration tests cover legacy notification clients, the versioned lease RPC, historical Stripe states, per-order failure isolation, and payment-aware inventory release. The backend upgrade procedure requires drained consumers and preserves the old notification RPC for rollback. Live GCP application, certificate activation, and capacity measurements remain environment validation tasks. See [deployment and cost guidance](../infra/terraform/README.md#deployment-profiles-and-costs).
+Deployment recovery update, December 2026. Actual API container entrypoints, local env precedence, Portainer variable mapping, supported Scheduler retries, rendered worker startup, and environment-scoped secret loading have regression coverage. Scale and Portainer run automation and email consumers on distinct queues. Production order events still need an email producer. Database migration tests cover legacy notification clients, the versioned lease RPC, historical Stripe states, per-order failure isolation, and payment-aware inventory release. The backend upgrade procedure requires drained consumers and preserves the old notification RPC for rollback. Live GCP application, certificate activation, and capacity measurements remain environment validation tasks. See [deployment and cost guidance](../infra/terraform/README.md#deployment-profiles-and-costs).
 
 The final review fixes add a forward payment migration tested against a recorded earlier schema, cursor pagination through retained stale orders, and a stateful rollout test for traffic pinned after rollback. Bootstrap tests exercise organization versus project IAM grants and the Binary Authorization attestor role. Portainer and Terraform Cloud setup instructions now use their actual credential input paths.
 
@@ -1212,9 +1213,9 @@ and completed background automation.
 - [x] The `gcp/` demo Terraform composition omits Redis and the always-on worker VM.
 - [x] Worker `consumer`, `scheduler`, and `all` modes separate consumer and in-process cron responsibilities.
 - [x] Cron definitions and registration live in `backends/worker/src/scheduler.ts`, called conditionally by `main.ts`.
-- [x] Scale and Portainer API producers delegate scheduled automation and transactional email to persistent worker consumers on distinct queues.
+- [x] Scale delegates scheduled automation to its worker. Portainer schedules it on the worker itself. Both have a separate email consumer.
 - [x] The demo keeps queue delegation disabled; local/Portainer deployments can run in-process cron while scale uses Cloud Scheduler.
-- [x] A dedicated consumer is optional by environment and justified today by asynchronous transactional email as well as delegated automation in scale/Portainer.
+- [x] A dedicated consumer is optional by environment and justified today by scheduled automation in scale/Portainer.
 
 **Follow-up:** Prove the selected environment's scheduler, consumer ownership,
 notification behavior, and recovery procedure in M1. Revisit queue topology only

@@ -22,11 +22,9 @@ fetch_secret() {
 
 ${secret_fetch_lines}
 
-if command -v /usr/bin/docker-credential-gcr >/dev/null 2>&1; then
-  /usr/bin/docker-credential-gcr configure-docker --registries=${region}-docker.pkg.dev
-else
-  /usr/bin/toolbox gcloud auth configure-docker ${region}-docker.pkg.dev --quiet
-fi
+install -d -m 0700 /home/ecomsaas-worker
+export HOME=/home/ecomsaas-worker
+/usr/bin/docker-credential-gcr configure-docker --registries=${region}-docker.pkg.dev
 
 cat > /etc/systemd/system/ecomsaas-worker.service <<'UNIT'
 [Unit]
@@ -35,6 +33,7 @@ Wants=gcr-online.target docker.service
 After=gcr-online.target docker.service
 
 [Service]
+Environment=HOME=/home/ecomsaas-worker
 Restart=always
 RestartSec=10
 ExecStartPre=/usr/bin/docker pull ${container_image}

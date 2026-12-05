@@ -30,7 +30,7 @@ The [December 2026 implementation plan](IMPLEMENTATION_PLAN.md) is the current p
 ### Background Worker: **Standalone Node.js + croner**
 
 - Lightweight standalone process (no NestJS overhead) in `backends/worker/`
-- Shares Redis with the API. The persistent worker consumes `ecomsaas-automation` for scheduled jobs and `ecomsaas` for transactional email.
+- Shares Redis with the API. The persistent worker consumes `ecomsaas-automation` for scheduled jobs and `ecomsaas` for email delivery jobs. Production order-event publication remains open.
 - **Cron scheduler:** `scheduler.ts` uses croner for local/self-contained periodic job enqueuing. GCP uses Cloud Scheduler against authenticated API automation endpoints.
 - **Schedules:** Payment reconciliation (hourly), low-stock alerts (daily @ 06:00 UTC), stale order cleanup (daily @ 03:00 UTC)
 - **Runtime modes:** `WORKER_MODE=consumer|scheduler|all` allows the worker package to run only the BullMQ consumer, only the in-process scheduler, or both
@@ -50,13 +50,13 @@ The [December 2026 implementation plan](IMPLEMENTATION_PLAN.md) is the current p
 
 - Order placement reserves stock, allocates its reference, and writes the aggregate in one PostgreSQL transaction. Replaying a committed placement ID returns the existing order. A failure allocating the reference or saving items rolls the reservation back. An uncertain Stripe setup failure keeps the placed order and reservation available for investigation.
 - Reconciliation commits the payment observation, order/payment transition, and ledger row in one PostgreSQL RPC. Compare-and-set checks cover both order and payment state; retries can repair historical paid orders missing their ledger entry.
-- Stale cleanup releases inventory after provider cancellation, for an unpaid cash order, or for a server-marked electronic order whose setup never started. Unknown and ambiguous setup outcomes retain stock for reconciliation or manual review. The database protects the setup marker against authenticated metadata edits. Late successful payments against cancelled/refunded orders require review. The legacy cleanup RPC defers electronic cancellations until the upgraded consumer can perform provider checks.
+- Before attempting provider cancellation, stale cleanup claims the placed order and fences unpaid fulfillment. Paid reconciliation can resolve a claim. For a missing provider ID, migration `00006` requires a service-only direct-placement receipt. Historical metadata and rollback clients cannot mint that receipt. Ambiguous cases retain stock for investigation.
 - Notification claims distinguish `claimed`, `already_sent`, and `busy`. A busy lease is retried after expiry; a lease token fences writes by superseded workers. These controls provide retryable delivery, not an exactly-once guarantee across an external email service.
 - Apply all `20261204` recovery migrations before deploying new backend images. Notification RPC execution is restricted to `service_role`. The legacy claim RPC retains its boolean return and new consumers call `claim_notification_delivery_v2`. Drain consumers before upgrading or rolling back, especially when repairing an installation of the earlier JSON-returning claim RPC. See the [upgrade procedure](../infra/terraform/README.md#backend-upgrade-and-rollback).
 - Supported notification rollback contracts are the original boolean client and the versioned-v2 JSON client. Earlier images expecting JSON from the unversioned legacy RPC require a patched v2 image. Record the exact image digests and matching queue configuration using the [rollback target table](../infra/terraform/README.md#supported-rollback-targets).
 - Reconciliation covers historical failed Stripe intents and persists retryable transitions back to pending. A provider failure is reported after independent orders have been processed. Direct electronic orders are server-marked as payment setup not started so stale cleanup can release them safely. Ambiguous checkout setup remains reserved for investigation.
 - Migration `20261204000005_payment_recovery_upgrade.sql` refreshes recovery functions for databases that recorded earlier versions. Stale cleanup scans stable cursor pages through retained orders so skipped reservations cannot hide later eligible orders behind the database response limit.
-- Scale and Portainer APIs enqueue scheduled automation for `ecomsaas-automation`. A persistent worker consumes it and the separate `ecomsaas` email queue. Demo jobs execute directly and keep their zero-instance Cloud Run minimum. Shared email handlers preserve payload compatibility across API and worker.
+- Scale Scheduler invokes the API to enqueue automation on `ecomsaas-automation`. The Portainer worker enqueues its own cron jobs. A persistent worker consumes it and the separate `ecomsaas` email queue. Demo jobs execute directly and keep their zero-instance Cloud Run minimum. Shared email handlers preserve payload compatibility across API and worker.
 - Optional secrets already supplied in the environment do not require remote lookups. Missing Infisical keys are treated as absent; authentication, permission, and transport failures still abort startup.
 - The GCP deployment identity trusts only the main deployment workflow. Image publication follows successful exact-commit CI and runtime dependency smoke checks. Feature branches do not receive Cloud Run deployment credentials.
 
@@ -252,6 +252,7 @@ Use a registry reachable from the Docker host and Portainer to deploy the backen
    ```
 
    - Generates tags like `localhost:5000/ecomsaas/api:<tag>` and `localhost:5000/ecomsaas/worker:<tag>`
+   - Both images pass startup checks before either push. Each invocation appends a unique release ID to the tag prefix. Deploy only the pair tag printed after both pushes succeed.
    - Pushes images to local Docker registry (`REGISTRY` env var, default `localhost:5000`)
 
 2. Configure all variables from `portainer.env.example`, including the registry, published image tag, Redis password, Supabase credentials, and Stripe keys. For Portainer Git or upload deployments, enter them in the stack UI. For Compose CLI, copy the example to `portainer.env` and fill in the values.

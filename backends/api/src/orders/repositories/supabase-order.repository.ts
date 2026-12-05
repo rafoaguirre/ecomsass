@@ -29,7 +29,7 @@ export class SupabaseOrderRepository implements OrderRepository, OrderPlacementS
     // The database replaces this provisional reference inside the transaction.
     const draft = OrderModel.create({ ...input, referenceId: input.id });
     const { orderPayload, itemPayloads } = serializeOrderForSave(draft);
-    const { data, error } = await this.supabase.rpc('place_order_atomic', {
+    const { data, error } = await this.supabase.rpc('place_order_atomic_v2', {
       p_order: orderPayload,
       p_items: itemPayloads,
     });
